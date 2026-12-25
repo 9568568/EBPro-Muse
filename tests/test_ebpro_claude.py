@@ -216,9 +216,9 @@ class TestTools(unittest.TestCase):
     def setUp(self):
         self.registry = build_registry(engine=FakeEngine())
 
-    def test_tool_count_28(self):
+    def test_tool_count_29(self):
         names = [t["name"] for t in self.registry.list_tools()]
-        self.assertEqual(len(names), 28, names)
+        self.assertEqual(len(names), 29, names)
 
     def test_doctor_and_capabilities(self):
         self.assertIn("checks", self.registry.call("eb_doctor"))
@@ -282,7 +282,7 @@ class TestMCPServer(unittest.TestCase):
                                    "params": {"protocolVersion": "2024-11-05"}})
         self.assertEqual(resp["result"]["serverInfo"]["name"], "EBPro-Muse")
         resp = self.server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        self.assertEqual(len(resp["result"]["tools"]), 28)
+        self.assertEqual(len(resp["result"]["tools"]), 29)
 
     def test_call_and_error_readback(self):
         resp = self.server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
@@ -382,6 +382,27 @@ class TestEmtpContainer(unittest.TestCase):
             self.assertIn("速度设定", inspect["cstringw_sample"])
             self.assertTrue(registry.call(
                 "eb_project_info", {"path": str(path)})["lossless"]["ok"])
+
+    def test_emtp_set_strings_field_edit(self):
+        from ebpro_claude.offline.carchive import encode_cstringw
+        plain = (encode_cstringw("窗口_011") + b"\x00" * 32
+                 + encode_cstringw("窗口_012") + b"\x00" * 32)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "in.emtp"; dst = Path(td) / "out.emtp"
+            src.write_bytes(self._synthetic_emtp(plain))
+            registry = build_registry(engine=FakeEngine())
+            r = registry.call("eb_emtp_set_strings", {
+                "path": str(src), "output_path": str(dst),
+                "replacements": [{"old": "窗口_011", "new": "运行总览"},
+                                 {"old": "窗口_012", "new": "手动操作"}]})
+            self.assertTrue(r["roundtrip_ok"])
+            self.assertNotEqual(r["before"]["sha256"], r["after"]["sha256"])
+            inspect = registry.call("eb_emtp_inspect", {"path": str(dst)})
+            self.assertIn("运行总览", inspect["cstringw_sample"])
+            with self.assertRaises(Exception):
+                registry.call("eb_emtp_set_strings", {
+                    "path": str(src), "output_path": str(dst), "overwrite": True,
+                    "replacements": [{"old": "不存在", "new": "x"}]})
 
 
 if __name__ == "__main__":

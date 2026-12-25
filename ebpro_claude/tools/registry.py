@@ -1,4 +1,4 @@
-"""工具层：工程/点表/画面/界面兜底/检查五组，共 28 个工具（TECH 第 5 节）。
+"""工具层：工程/点表/画面/界面兜底/检查五组，共 29 个工具（TECH 第 5 节）。
 
 离线工具在 Python 内真实执行；在线工具经 engine_client 调 C# 引擎，
 引擎缺失时结构化报错。每工具执行后附回读/证据等级。
@@ -104,6 +104,10 @@ class ToolRegistry:
           _obj({"path": _S, "sample": {"type": "integer"}}, ["path"]), self._emtp_inspect)
         A("eb_emtp_verify", "工程", ".emtp/.cmtp 无损往返自检：解包->打包与原文件逐字节比对（门禁 1）",
           _obj({"path": _S}, ["path"]), self._emtp_verify)
+        A("eb_emtp_set_strings", "工程", ".emtp 字段级改写：解密->替换 CStringW 字段（如窗口标题）->重新打包，改前/改后往返+回读校验",
+          _obj({"path": _S, "output_path": _S, "replacements": {"type": "array"},
+                "overwrite": {"type": "boolean"}},
+               ["path", "output_path", "replacements"]), self._emtp_set_strings)
         # 点表组（4）
         A("eb_import_tags", "点表", "导入地址标签 CSV/Excel，含 _32U/_32F 格式推断与重名检查",
           _obj({"path": _S, "text": _S}), lambda a: import_tags(a.get("path"), a.get("text")))
@@ -242,6 +246,20 @@ class ToolRegistry:
         if not p.exists():
             raise ValidationError(f"工程文件不存在: {a['path']}")
         return {"path": a["path"], **verify_roundtrip(p.read_bytes())}
+
+    def _emtp_set_strings(self, a):
+        from ..offline.edit import replace_cstringw_fields
+        src, dst = Path(a["path"]), Path(a["output_path"])
+        if not src.exists():
+            raise ValidationError(f"工程文件不存在: {a['path']}")
+        if src.resolve() == dst.resolve() and not a.get("overwrite"):
+            raise ConfirmationRequired("输出与源工程相同，覆盖须显式 overwrite=true")
+        if dst.exists() and src.resolve() != dst.resolve() and not a.get("overwrite"):
+            raise ConfirmationRequired(f"输出已存在: {dst}，覆盖须显式 overwrite=true")
+        new_data, report = replace_cstringw_fields(src.read_bytes(), a["replacements"])
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(new_data)
+        return {"output": str(dst), **report}
 
     def _workspace_create(self, a):
         return create_workspace(a.get("base_dir") or self.config["workspace_dir"], a["name"])

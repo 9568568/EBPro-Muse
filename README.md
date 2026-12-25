@@ -27,7 +27,7 @@
 ```bash
 python -m ebpro_claude doctor        # 环境自检
 python -m ebpro_claude capabilities  # 能力表
-python -m ebpro_claude tools         # 28 个工具清单
+python -m ebpro_claude tools         # 29 个工具清单
 python -m ebpro_claude build --tags examples/tags.csv --alarms examples/alarms.csv --out spec.json
 python -m ebpro_claude preview --spec spec.json --out preview.html
 python -m ebpro_claude lint --spec spec.json
@@ -41,7 +41,7 @@ MCP 配置（粘贴到 Agent 配置即用）：
 {"mcpServers": {"ebpro-Muse": {"command": "python", "args": ["-m", "ebpro_claude"]}}}
 ```
 
-## 工具清单（28 个）
+## 工具清单（29 个）
 
 - 工程组：eb_project_info、eb_manage_window、eb_paste_objects、eb_read_window、
   eb_compile、eb_simulate、eb_screenshot、eb_backup、eb_generate_project、
