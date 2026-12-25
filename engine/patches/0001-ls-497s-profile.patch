@@ -1,0 +1,149 @@
+diff --git a/engine/src/WeintekMcp/Models/EbModels.cs b/engine/src/WeintekMcp/Models/EbModels.cs
+index 07488f8..6183981 100644
+--- a/engine/src/WeintekMcp/Models/EbModels.cs
++++ b/engine/src/WeintekMcp/Models/EbModels.cs
+@@ -68,7 +68,7 @@ public sealed class EbObjectSpec
+     [JsonPropertyName("textColor1")]
+     public string? TextColor1 { get; set; }
+ 
+-    /// <summary>PLC or HMI device name: "Local HMI" or "KEYENCE KV-8000/KV-X".</summary>
++    /// <summary>PLC or HMI device name: "Local HMI", "KEYENCE KV-8000/KV-X", "OMRON EtherNet/IP (NJ/NX Series)" or "LS XBM/XBC/XGK CPU DIRECT" (EBPro-Muse profile, driver ID 92; addrType PW_Bit/MW_Bit).</summary>
+     [JsonPropertyName("device")]
+     public string? Device { get; set; }
+ 
+diff --git a/engine/src/WeintekMcp/Services/EbClipboardEngine.cs b/engine/src/WeintekMcp/Services/EbClipboardEngine.cs
+index 447c5b0..86504cf 100644
+--- a/engine/src/WeintekMcp/Services/EbClipboardEngine.cs
++++ b/engine/src/WeintekMcp/Services/EbClipboardEngine.cs
+@@ -15,6 +15,9 @@ public sealed class EbClipboardEngine
+     public const string DefaultPlcDevice = "KEYENCE KV-8000/KV-X";
+     public const string OmronNjNxDevice = "OMRON EtherNet/IP (NJ/NX Series)";
+     public const string LocalHmiDevice = "Local HMI";
++    // EBPro-Muse profile (497s/MT8106iP): LS XBM/XBC/XGK CPU DIRECT, driver ID 92,
++    // device type codes PW_Bit=1 / MW_Bit=2 (see engine/PROFILE-497S.md).
++    public const string LsDevice = "LS XBM/XBC/XGK CPU DIRECT";
+ 
+     /// <summary>
+     /// Known EasyBuilder Pro PLC driver IDs (stored as uint16 LE in EBClipboardObject header 0x52+ device table).
+@@ -24,6 +27,7 @@ public sealed class EbClipboardEngine
+         [LocalHmiDevice] = 0x00FF,       // 255 - Local HMI
+         [DefaultPlcDevice] = 0x024B,     // 587 - KEYENCE KV-8000/KV-X (Symbolic)
+         [OmronNjNxDevice] = 0x01BD,      // 445 - OMRON EtherNet/IP (NJ/NX Series)
++        [LsDevice] = 92,                 // LS XBM/XBC/XGK CPU DIRECT (EBPro-Muse profile)
+     };
+ 
+     public static string NormalizeDeviceName(string? device)
+@@ -35,6 +39,10 @@ public sealed class EbClipboardEngine
+             || d.Equals("OMRON NX", StringComparison.OrdinalIgnoreCase)
+             || d.Equals("OMRON", StringComparison.OrdinalIgnoreCase))
+             return OmronNjNxDevice;
++        if (d.Equals("LS", StringComparison.OrdinalIgnoreCase)
++            || d.Equals("LS XBM/XBC/XGK", StringComparison.OrdinalIgnoreCase)
++            || d.Equals("XBM/XBC/XGK CPU DIRECT", StringComparison.OrdinalIgnoreCase))
++            return LsDevice;
+         if (d.Equals("KEYENCE KV-X", StringComparison.OrdinalIgnoreCase)
+             || d.Equals("KV-X", StringComparison.OrdinalIgnoreCase)
+             || d.Equals("KEYENCE", StringComparison.OrdinalIgnoreCase))
+@@ -54,9 +62,24 @@ public sealed class EbClipboardEngine
+             return 0x01BD;
+         if (norm.Contains("KEYENCE", StringComparison.OrdinalIgnoreCase))
+             return 0x024B;
++        if (norm.Contains("LS XBM", StringComparison.OrdinalIgnoreCase)
++            || norm.Contains("XBC/XGK", StringComparison.OrdinalIgnoreCase))
++            return 92;
+         return 0x024B;
+     }
+ 
++    public static bool IsLsDevice(string? device) =>
++        NormalizeDeviceName(device).Equals(LsDevice, StringComparison.OrdinalIgnoreCase);
++
++    /// <summary>LS profile address-type code, or null when addrType is not PW/MW family.</summary>
++    public static byte? LsAddrTypeCode(string? addrType) =>
++        (addrType ?? "").Trim().ToUpperInvariant() switch
++        {
++            "PW" or "PW_BIT" or "P" => (byte)1,   // PW_Bit
++            "MW" or "MW_BIT" or "M" => (byte)2,   // MW_Bit
++            _ => null
++        };
++
+     /// <summary>
+     /// Rebuilds the EBClipboardObject header device table (starting at 0x52) dynamically based on
+     /// the actual PLC device(s) referenced by specs, so Local-HMI-only, KEYENCE KV-X, OMRON NJ/NX,
+@@ -319,6 +342,16 @@ public sealed class EbClipboardEngine
+         }
+         BitConverter.TryWriteBytes(header.AsSpan(0x0E, 2), (ushort)9999);
+ 
++        // EBPro-Muse profile overrides (opt-in via env, default = template bytes):
++        // WEINTEK_MCP_HEADER_VERSION -> uint32 at 0x10 (421s templates carry 493;
++        // 497s profile recorded 495), WEINTEK_MCP_MODEL_FLAG -> uint32 at 0x14
++        // (profile recorded 0x002C; template value differs, offset unverified on
++        // MT8106iP -- see engine/PROFILE-497S.md before enabling).
++        if (uint.TryParse(Environment.GetEnvironmentVariable("WEINTEK_MCP_HEADER_VERSION"), out var hdrVer))
++            BitConverter.TryWriteBytes(header.AsSpan(0x10, 4), hdrVer);
++        if (uint.TryParse(Environment.GetEnvironmentVariable("WEINTEK_MCP_MODEL_FLAG"), out var modelFlag))
++            BitConverter.TryWriteBytes(header.AsSpan(0x14, 4), modelFlag);
++
+         // Compute union bounding box
+         int minX = specs.Min(s => s.X);
+         int minY = specs.Min(s => s.Y);
+@@ -593,7 +626,9 @@ public sealed class EbClipboardEngine
+             || (!string.IsNullOrEmpty(writeAddr) && !writeAddr.All(char.IsDigit) && writeAddrType is "");
+         if (string.IsNullOrEmpty(writeDev))
+             writeDev = writeSym ? defaultPlc : LocalHmiDevice;
+-        byte writeCode = writeSym ? (byte)0xC1 : (writeAddrType switch { "LB" => (byte)0x00, _ => (byte)0x00 });
++        byte writeCode = LsAddrTypeCode(writeAddrType) is byte lsWrite && IsLsDevice(writeDev)
++            ? lsWrite
++            : writeSym ? (byte)0xC1 : (writeAddrType switch { "LB" => (byte)0x00, _ => (byte)0x00 });
+ 
+         b = PatchSlot0WriteAddress(b, writeDev, writeCode, writeAddr);
+ 
+@@ -1018,7 +1053,9 @@ public sealed class EbClipboardEngine
+                 || (!string.IsNullOrEmpty(writeAddr) && !writeAddr.All(char.IsDigit) && writeAddrType is "");
+             if (string.IsNullOrEmpty(writeDev))
+                 writeDev = writeSym ? defaultPlc : LocalHmiDevice;
+-            byte writeCode = writeSym
++            byte writeCode = LsAddrTypeCode(writeAddrType) is byte lsWordWrite && IsLsDevice(writeDev)
++                ? lsWordWrite
++                : writeSym
+                 ? InferKvxWordType(writeAddrType, writeAddr) switch
+                 {
+                     "SINT"  => (byte)0xC2,
+@@ -1297,9 +1334,17 @@ public sealed class EbClipboardEngine
+         if (string.IsNullOrEmpty(device))
+             device = isSymbolic ? defaultPlc : LocalHmiDevice;
+ 
++        // LS profile: PW/MW addresses are device-typed (PW_Bit=1/MW_Bit=2), not CIP symbols.
++        byte? lsCode = IsLsDevice(device) ? LsAddrTypeCode(addrType) : null;
++        if (lsCode.HasValue) isSymbolic = false;
++
+         byte devTypeCode;
+         kvxType = "";
+-        if (isSymbolic)
++        if (lsCode.HasValue)
++        {
++            devTypeCode = lsCode.Value;
++        }
++        else if (isSymbolic)
+         {
+             if (!isWordDefault)
+             {
+@@ -1389,7 +1434,9 @@ public sealed class EbClipboardEngine
+             || (!string.IsNullOrEmpty(enAddr) && !enAddr.All(char.IsDigit) && enType is "");
+         if (string.IsNullOrEmpty(enDev))
+             enDev = enSym ? defaultPlc : LocalHmiDevice;
+-        byte enCode = enSym ? (byte)0xC1 : (enType switch { "LW" => (byte)0x08, "RW" => (byte)0x09, _ => (byte)0x00 });
++        byte enCode = LsAddrTypeCode(enType) is byte lsEn && IsLsDevice(enDev)
++            ? lsEn
++            : enSym ? (byte)0xC1 : (enType switch { "LW" => (byte)0x08, "RW" => (byte)0x09, _ => (byte)0x00 });
+ 
+         // Locate dev2 (3rd device slot) safely (works even with optional label-lib header prefix)
+         int pos = CPartClassHdr.Length + 1;
+@@ -1648,6 +1695,8 @@ public sealed class EbClipboardEngine
+         0xCB => "LREAL",
+         0xD4 => "STRING",
+         0x00 => "LB",
++        0x01 => "PW_Bit",   // LS profile (other drivers may reuse; readback is profile-scoped)
++        0x02 => "MW_Bit",   // LS profile
+         0x08 => "LW",
+         0x09 => "RW",
+         0x0A => "RW_A",

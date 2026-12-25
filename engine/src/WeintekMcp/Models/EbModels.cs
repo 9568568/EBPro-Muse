@@ -68,7 +68,7 @@ public sealed class EbObjectSpec
     [JsonPropertyName("textColor1")]
     public string? TextColor1 { get; set; }
 
-    /// <summary>PLC or HMI device name: "Local HMI" or "KEYENCE KV-8000/KV-X".</summary>
+    /// <summary>PLC or HMI device name: "Local HMI", "KEYENCE KV-8000/KV-X", "OMRON EtherNet/IP (NJ/NX Series)" or "LS XBM/XBC/XGK CPU DIRECT" (EBPro-Muse profile, driver ID 92; addrType PW_Bit/MW_Bit).</summary>
     [JsonPropertyName("device")]
     public string? Device { get; set; }
 
