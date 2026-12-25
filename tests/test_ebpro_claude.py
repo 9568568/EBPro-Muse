@@ -408,6 +408,17 @@ class TestEmtpContainer(unittest.TestCase):
                     "path": str(src), "output_path": str(dst), "overwrite": True,
                     "replacements": [{"old": "不存在", "new": "x"}]})
 
+    def test_diff_emtp_locates_field_change(self):
+        from ebpro_claude.offline.carchive import encode_cstringw
+        from ebpro_claude.offline.diff import diff_emtp
+        plain_a = b"\x00" * 200 + encode_cstringw("窗口_011") + b"\x01" * 200
+        plain_b = b"\x00" * 200 + encode_cstringw("运行总览") + b"\x01" * 200
+        r = diff_emtp(self._synthetic_emtp(plain_a), self._synthetic_emtp(plain_b))
+        self.assertEqual(len(r["changed_regions"]), 1, r)
+        self.assertEqual(r["changed_regions"][0]["offset_a"], 203)
+        self.assertIn("窗口_011", r["strings_removed"])
+        self.assertIn("运行总览", r["strings_added"])
+
 
 if __name__ == "__main__":
     unittest.main()
