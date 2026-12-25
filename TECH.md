@@ -144,3 +144,14 @@ EBPro-Muse/
 - EBPro 升级改剪贴板格式：新版本先 capture 抓样本+calibrate 校准，再新增档案。
 - cMT 系列格式不同：单独抓包验证前不支持，capabilities 明示。
 - Python 分发：目标机需装 Python 3.12（已验证 winget 可装）。
+
+## 11. .emtp 容器与 CArchive 实现（2026-12-25 追加）
+
+- `offline/container.py`：容器头解析、AES-128-ECB 解包/打包、0x54+0x00 填充、
+  无损往返验证（门禁 1 真实现）。
+- `offline/aes_ecb.py`：AES-128-ECB 多后端（pycryptodome/cryptography/
+  Windows BCrypt/OpenSSL EVP/纯 Python 兜底），零强制依赖。
+- `offline/carchive.py`：CStringW/std::wstring 读取、锚点扫描、内嵌资源扫描、
+  控件类型码候选统计。
+- 工具新增 eb_emtp_inspect / eb_emtp_verify（共 28 个）。
+- 格式证据与未摸清项见 docs/EMTP_FORMAT.md；字段级改写走跨度替换+回读比对。

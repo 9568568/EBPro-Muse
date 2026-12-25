@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ebpro-Muse"
+version = "0.1.0"
+description = "EBPro-Muse: MCP server for Weintek EasyBuilder Pro (Python主体 + C#引擎)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+excel = ["openpyxl", "xlrd"]
+dev = ["pytest"]
+
+[project.scripts]
+ebpro-Muse = "ebpro_claude.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["ebpro_claude*"]
+
+[tool.setuptools.package-data]
+"ebpro_claude.profiles" = ["*.json"]

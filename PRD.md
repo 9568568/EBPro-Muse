@@ -145,3 +145,13 @@ EBPro-Muse Python 主体 (Windows)
 - 建议 MIT 许可，便于商用与分发。
 - 仓库：github.com/9568568/EBPro-Muse
 - 安装体验：一条命令装 Agent 技能说明并输出 MCP 配置；README 给三条入口（点表生成、已有工程改造、只做校验）及可复制的 Agent 提示词示例。
+
+## 11. .emtp 反编译要求（2026-12-25 用户追加）
+
+技术上必须对 `.emtp` 反编译、摸清内部文件结构，以供项目之需。
+已完成容器层与明文层剖视，记录在 docs/EMTP_FORMAT.md：
+容器头 + AES-128-ECB 正文、明文为 MFC CArchive 流、CStringW/对象索引/
+控件类型码/窗口标题定位/内嵌图片资源；两真实工程（421s/497s）
+解包→打包逐字节一致。工具层新增 eb_emtp_inspect / eb_emtp_verify。
+后续按差分实验逐控件类型标定字段布局，profile 分级开放语义编辑。
+只处理自有工程，不绕过工程密码与禁止反编译设置。

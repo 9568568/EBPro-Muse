@@ -1,0 +1,388 @@
+"""EBPro-Muse 测试：规格/点表/lint/档案/plan-apply/工具层/MCP 协议/引擎契约。
+unittest 风格，pytest 亦可直接跑。合成数据，无现场工程。
+"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from ebpro_claude.engine_client import EngineClient
+from ebpro_claude.errors import (ConfirmationRequired, EngineUnavailable,
+                                 PlanHashMismatch, ProfileMismatch,
+                                 ValidationError)
+from ebpro_claude.iotable import import_alarms, import_tags, infer_format, lookup_tag
+from ebpro_claude.lint import binding_audit, compare_geometry, lint_spec
+from ebpro_claude.offline import (apply_plan, create_workspace,
+                                  deliver_package, lossless_roundtrip, make_plan)
+from ebpro_claude.profiles import check_profile, load_profile
+from ebpro_claude.server import MCPServer
+from ebpro_claude.spec import Spec, build_five_page_spec, render_preview_html
+from ebpro_claude.tools import build_registry
+
+TAGS_CSV = """name,address,device
+主电机运行,P00044.0,LS XBM/XBC/XGK CPU DIRECT
+布带3故障,M00043.0,LS XBM/XBC/XGK CPU DIRECT
+布带3故障指示,M00044.0,LS XBM/XBC/XGK CPU DIRECT
+温度_32F,D0100,LS XBM/XBC/XGK CPU DIRECT
+产量_32U,D0200,LS XBM/XBC/XGK CPU DIRECT
+速度设定,D0300,LS XBM/XBC/XGK CPU DIRECT
+温度_32F,D0999,LS XBM/XBC/XGK CPU DIRECT
+"""
+ALARMS_CSV = "name,address,category,message\n布带3停机,M00043.0,0,布带3停机\n"
+
+
+def make_spec():
+    tags = import_tags(text=TAGS_CSV)["tags"]
+    alarms = import_alarms(text=ALARMS_CSV)["alarms"]
+    return build_five_page_spec(tags, alarms)["spec"], tags
+
+
+class TestIoTable(unittest.TestCase):
+    def test_format_inference(self):
+        self.assertEqual(infer_format("温度_32F"), "32-bit Float")
+        self.assertEqual(infer_format("产量_32U"), "32-bit Unsigned")
+        self.assertIsNone(infer_format("速度设定"))
+
+    def test_import_dedup_and_warnings(self):
+        r = import_tags(text=TAGS_CSV)
+        self.assertEqual(r["count"], 6)
+        self.assertEqual(r["duplicates"], ["温度_32F"])
+
+    def test_near_name_lookup(self):
+        tags = import_tags(text=TAGS_CSV)["tags"]
+        self.assertTrue(lookup_tag(tags, "布带3故障")["found"])
+        miss = lookup_tag(tags, "布带3")
+        self.assertFalse(miss["found"])
+        self.assertIn("布带3故障", miss["near"])
+
+
+class TestSpecAndLayout(unittest.TestCase):
+    def test_five_pages(self):
+        spec, _ = make_spec()
+        self.assertEqual([w["title"] for w in spec["windows"]],
+                         ["运行总览", "手动操作", "参数设置", "报警记录", "IO监控"])
+        Spec(spec)  # 自校验通过
+        alarm_win = spec["windows"][3]
+        self.assertTrue(any(o["type"] == "alarm_display" for o in alarm_win["objects"]))
+
+    def test_geometry_locked_validation(self):
+        spec, _ = make_spec()
+        spec["windows"][0]["objects"][1]["x"] = "auto"
+        with self.assertRaises(ValidationError):
+            Spec(spec)
+
+    def test_preview_html(self):
+        spec, _ = make_spec()
+        html_text = render_preview_html(spec)
+        self.assertIn("运行总览", html_text)
+        self.assertIn("温度_32F", html_text)
+
+
+class TestLint(unittest.TestCase):
+    def test_lint_clean_spec(self):
+        spec, _ = make_spec()
+        profile = load_profile("ebpro-497s-mt8106ip")
+        result = lint_spec(spec, profile)
+        self.assertTrue(result["ok"], result["issues"])
+
+    def test_lint_catches_bounds_and_bg_state(self):
+        spec, _ = make_spec()
+        spec["windows"][0]["background_state"] = 1  # 运行总览误引报警页状态
+        spec["windows"][0]["objects"][1]["x"] = 2000
+        result = lint_spec(spec, load_profile("ebpro-497s-mt8106ip"))
+        self.assertFalse(result["ok"])
+        msgs = " ".join(i["message"] for i in result["issues"])
+        self.assertIn("背景状态号误引", msgs)
+        self.assertIn("越界", msgs)
+
+    def test_binding_audit(self):
+        spec, tags = make_spec()
+        audit = binding_audit(spec, tags)
+        self.assertTrue(audit["ok"], audit["problems"])
+        spec["windows"][0]["objects"].append(
+            {"type": "numeric", "x": 10, "y": 500, "w": 100, "h": 30,
+             "tag": "不存在的标签", "address": "D0001"})
+        audit2 = binding_audit(spec, tags)
+        self.assertFalse(audit2["ok"])
+
+    def test_geometry_compare(self):
+        spec_objs = [{"type": "numeric", "tag": "温度_32F", "x": 100, "y": 80, "w": 120, "h": 40}]
+        readback = [{"type": "numeric", "tag": "温度_32F", "x": 104, "y": 80, "w": 150, "h": 40}]
+        r = compare_geometry(spec_objs, readback)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["deviations"][0]["fix"], {"x": 100, "w": 120})
+
+
+class TestProfiles(unittest.TestCase):
+    def test_known_profile_values(self):
+        p = load_profile("ebpro-497s-mt8106ip")
+        self.assertEqual(p["clipboard_header_version"], 495)
+        self.assertEqual(p["drivers"]["LS XBM/XBC/XGK CPU DIRECT"], 92)
+        self.assertEqual(p["device_type_codes"]["PW_Bit"], 1)
+        self.assertEqual(p["device_type_codes"]["MW_Bit"], 2)
+
+    def test_profile_gate_rejects_unknown(self):
+        p = load_profile("ebpro-497s-mt8106ip")
+        with self.assertRaises(ProfileMismatch):
+            check_profile(p, hmi_model="cMT3072X")
+        with self.assertRaises(ProfileMismatch):
+            load_profile("ebpro-999s-unknown")
+
+
+class TestOfflineGates(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.template = self.dir / "template.emtp"
+        from ebpro_claude.offline.container import ContainerInfo, pack
+        info = ContainerInfo(492, 495, "6.10.02.497", 38, 0, True)
+        self.template.write_bytes(pack(info, b"SYNTHETIC-EMTP-TEMPLATE" * 64))
+        self.spec, _ = make_spec()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_lossless_roundtrip(self):
+        self.assertTrue(lossless_roundtrip(self.template)["ok"])
+
+    def test_plan_apply_clone(self):
+        out = self.dir / "new.emtp"
+        plan = make_plan(self.spec, self.template, out)
+        result = apply_plan(plan, self.spec)
+        self.assertTrue(out.exists())
+        self.assertEqual(out.read_bytes(), self.template.read_bytes())
+        self.assertTrue(Path(result["spec_manifest"]).exists())
+
+    def test_plan_hash_mismatch_refused(self):
+        out = self.dir / "new.emtp"
+        plan = make_plan(self.spec, self.template, out)
+        self.template.write_bytes(b"CHANGED")
+        with self.assertRaises(PlanHashMismatch):
+            apply_plan(plan, self.spec)
+
+    def test_no_overwrite_source(self):
+        plan = make_plan(self.spec, self.template, self.template)
+        with self.assertRaises(ValidationError):
+            apply_plan(plan, self.spec)
+
+    def test_overwrite_needs_confirm_and_backs_up(self):
+        out = self.dir / "new.emtp"
+        out.write_bytes(b"OLD")
+        plan = make_plan(self.spec, self.template, out)
+        with self.assertRaises(ConfirmationRequired):
+            apply_plan(plan, self.spec)
+        result = apply_plan(plan, self.spec, overwrite=True)
+        self.assertTrue(Path(result["backup"]).exists())
+
+    def test_workspace_and_deliver(self):
+        ws = create_workspace(self.dir, "proj1")
+        self.assertTrue((Path(ws["workspace"]) / "spec").is_dir())
+        spec_file = self.dir / "spec.json"
+        spec_file.write_text(json.dumps(self.spec, ensure_ascii=False), encoding="utf-8")
+        delivery = deliver_package(self.dir / "delivery",
+                                   [self.template, spec_file],
+                                   evidence_level="compile",
+                                   report={"lint_errors": 0})
+        self.assertEqual(delivery["evidence_label"], "官方编译")
+        self.assertTrue((self.dir / "delivery" / "SHA256SUMS.txt").exists())
+        self.assertTrue((self.dir / "delivery" / "DELIVERY.json").exists())
+
+
+class FakeEngine:
+    """引擎契约替身：模拟 C# 引擎 JSONL 语义。"""
+    def __init__(self):
+        self.calls = []
+        self.current_window = 11
+
+    def available(self):
+        return True
+
+    def call(self, method, params=None, timeout=None):
+        self.calls.append((method, params))
+        if method == "eb_manage_window":
+            if params.get("action") == "switch":
+                self.current_window = params["window_id"]
+            return {"current_window": self.current_window}
+        if method == "eb_read_window":
+            return {"objects": [{"type": "numeric", "tag": "温度_32F",
+                                 "x": 100, "y": 80, "w": 120, "h": 40}]}
+        return {"ok": True, "method": method}
+
+
+class TestTools(unittest.TestCase):
+    def setUp(self):
+        self.registry = build_registry(engine=FakeEngine())
+
+    def test_tool_count_28(self):
+        names = [t["name"] for t in self.registry.list_tools()]
+        self.assertEqual(len(names), 28, names)
+
+    def test_doctor_and_capabilities(self):
+        self.assertIn("checks", self.registry.call("eb_doctor"))
+        caps = self.registry.call("eb_capabilities")
+        self.assertEqual(caps["profiles"][0]["name"], "ebpro-497s-mt8106ip")
+
+    def test_destructive_needs_confirm(self):
+        with self.assertRaises(ConfirmationRequired):
+            self.registry.call("eb_manage_window",
+                               {"action": "delete", "window_id": 12})
+        ok = self.registry.call("eb_manage_window",
+                                {"action": "delete", "window_id": 12, "confirm": True})
+        self.assertIn("result", ok)
+
+    def test_switch_window_readback(self):
+        r = self.registry.call("eb_manage_window",
+                               {"action": "switch", "window_id": 12})
+        self.assertEqual(r["result"]["current_window"], 12)
+
+    def test_end_to_end_offline(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            tags = self.registry.call("eb_import_tags", {"text": TAGS_CSV})
+            alarms = self.registry.call("eb_import_alarms", {"text": ALARMS_CSV})
+            built = self.registry.call("eb_build_from_iotable",
+                                       {"tags": tags["tags"], "alarms": alarms["alarms"]})
+            spec = built["spec"]
+            preview = self.registry.call("eb_preview_html",
+                                         {"spec": spec, "output_path": str(td / "p.html")})
+            self.assertTrue(Path(preview["output_path"]).exists())
+            self.assertTrue(self.registry.call("eb_lint", {"spec": spec})["ok"])
+            audit = self.registry.call("eb_binding_audit",
+                                       {"spec": spec, "tags": tags["tags"]})
+            self.assertTrue(audit["ok"], audit["problems"])
+            template = td / "template.emtp"
+            from ebpro_claude.offline.container import ContainerInfo, pack
+            template.write_bytes(pack(ContainerInfo(492, 495, "6.10.02.497", 38, 0, True),
+                                      b"SYNTHETIC" * 32))
+            gen = self.registry.call("eb_generate_project", {
+                "spec": spec, "template_path": str(template),
+                "output_path": str(td / "out.emtp")})
+            self.assertTrue(Path(gen["output"]).exists())
+            delivery = self.registry.call("eb_deliver", {
+                "output_dir": str(td / "delivery"),
+                "files": [gen["output"], gen["spec_manifest"]],
+                "evidence_level": "readback"})
+            self.assertEqual(len(delivery["files"]), 2)
+
+    def test_engine_unavailable_structured(self):
+        registry = build_registry(engine=EngineClient(engine_path=None))
+        with self.assertRaises(EngineUnavailable):
+            registry.call("eb_compile", {})
+
+
+class TestMCPServer(unittest.TestCase):
+    def setUp(self):
+        self.server = MCPServer(build_registry(engine=FakeEngine()))
+
+    def test_initialize_and_list(self):
+        resp = self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                   "params": {"protocolVersion": "2024-11-05"}})
+        self.assertEqual(resp["result"]["serverInfo"]["name"], "EBPro-Muse")
+        resp = self.server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        self.assertEqual(len(resp["result"]["tools"]), 28)
+
+    def test_call_and_error_readback(self):
+        resp = self.server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                   "params": {"name": "eb_doctor", "arguments": {}}})
+        self.assertFalse(resp["result"]["isError"])
+        resp = self.server.handle({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                                   "params": {"name": "eb_manage_window",
+                                              "arguments": {"action": "delete", "window_id": 1}}})
+        self.assertTrue(resp["result"]["isError"])
+        self.assertIn("confirmation_required", resp["result"]["content"][0]["text"])
+
+    def test_notification_no_response(self):
+        self.assertIsNone(self.server.handle(
+            {"jsonrpc": "2.0", "method": "notifications/initialized"}))
+
+
+class TestEngineClientContract(unittest.TestCase):
+    def test_jsonl_roundtrip_with_fake_engine_process(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = Path(td) / "fake_engine.py"
+            fake.write_text(
+                "import sys, json\n"
+                "for line in sys.stdin:\n"
+                "    req = json.loads(line)\n"
+                "    print(json.dumps({'id': req['id'], 'result': "
+                "{'echo': req['method']}}), flush=True)\n",
+                encoding="utf-8")
+            client = EngineClient(engine_path=sys.executable, timeout=10)
+            # 用 python 解释器 + 脚本参数的等价路径验证 JSONL 契约
+            import subprocess
+            client._proc = subprocess.Popen(
+                [sys.executable, str(fake)], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
+            try:
+                self.assertEqual(client.call("eb_read_window", {"window_id": 11}),
+                                 {"echo": "eb_read_window"})
+            finally:
+                client.close()
+
+
+class TestEmtpContainer(unittest.TestCase):
+    """容器层：AES 向量、合成工程往返、CArchive 锚点扫描。"""
+
+    def test_aes_fips197_vector(self):
+        from ebpro_claude.offline.aes_ecb import (aes128_ecb_decrypt,
+                                                  aes128_ecb_encrypt)
+        key = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
+        pt = bytes.fromhex("00112233445566778899aabbccddeeff")
+        ct = aes128_ecb_encrypt(pt, key)
+        self.assertEqual(ct.hex(), "69c4e0d86a7b0430d8cdb78070b4c55a")
+        self.assertEqual(aes128_ecb_decrypt(ct, key), pt)
+
+    def _synthetic_emtp(self, plain):
+        from ebpro_claude.offline.container import ContainerInfo, pack
+        info = ContainerInfo(format=492, format2=495, version="6.10.02.497",
+                             header_len=38, blob_len=0, encrypted=True)
+        return pack(info, plain)
+
+    def test_container_roundtrip_byte_identical(self):
+        from ebpro_claude.offline.carchive import encode_cstringw
+        from ebpro_claude.offline.container import unpack, verify_roundtrip
+        plain = (b"\x80\x01\xd0\x07" + b"\x00" * 64
+                 + b"\x1e" + encode_cstringw("温度显示")
+                 + b"\x00" * 100 + encode_cstringw("运行总览"))
+        data = self._synthetic_emtp(plain)
+        self.assertEqual(data[:4], (492).to_bytes(4, "little"))
+        self.assertEqual(data[4:7], b"\xff\xfe\xff")
+        result = verify_roundtrip(data)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["container"]["version"], "6.10.02.497")
+        self.assertEqual(result["container"]["format2"], 495)
+        info, back = unpack(data)
+        self.assertEqual(back, plain)
+
+    def test_carchive_scan(self):
+        from ebpro_claude.offline.carchive import (encode_cstringw,
+                                                   inspect_plaintext,
+                                                   scan_cstringw)
+        plain = (b"\x1e" + encode_cstringw("温度_32F")
+                 + b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+        strings = scan_cstringw(plain)
+        self.assertEqual(strings[0]["text"], "温度_32F")
+        self.assertEqual(strings[0]["prev_byte"], 0x1E)
+        ins = inspect_plaintext(plain)
+        self.assertEqual(ins["resource_counts"].get("PNG"), 1)
+
+    def test_emtp_tools(self):
+        from ebpro_claude.offline.carchive import encode_cstringw
+        plain = b"\x1d" + encode_cstringw("速度设定") + b"\x00" * 48
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "synthetic.emtp"
+            path.write_bytes(self._synthetic_emtp(plain))
+            registry = build_registry(engine=FakeEngine())
+            verify = registry.call("eb_emtp_verify", {"path": str(path)})
+            self.assertTrue(verify["ok"])
+            inspect = registry.call("eb_emtp_inspect", {"path": str(path)})
+            self.assertIn("速度设定", inspect["cstringw_sample"])
+            self.assertTrue(registry.call(
+                "eb_project_info", {"path": str(path)})["lossless"]["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

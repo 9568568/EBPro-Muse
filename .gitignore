@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+workspace/
+*.emtp
+*.cmtp
+*.exob
+*.cxob
+preview.html
+/spec.json
