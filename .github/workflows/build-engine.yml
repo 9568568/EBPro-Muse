@@ -1,0 +1,27 @@
+name: build-engine
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "engine/**"
+      - ".github/workflows/build-engine.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Publish engine (self-contained single file)
+        run: dotnet publish engine/src/WeintekMcp/WeintekMcp.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+      - name: Copy templates next to exe
+        shell: pwsh
+        run: Copy-Item -Recurse engine/templates publish/templates
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WeintekMcp-engine-win-x64
+          path: publish/
