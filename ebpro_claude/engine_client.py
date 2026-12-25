@@ -1,7 +1,9 @@
-"""C# 引擎子进程客户端：stdin/stdout JSONL，超时与崩溃重启，错误透传。
+"""C# 引擎子进程客户端：MCP stdio JSON-RPC，超时与崩溃重启，错误透传。
 
-引擎只做在线操作（剪贴板/切窗/读回/编译/模拟/截图/界面兜底），
-不做离线生成，避免双份逻辑。引擎缺失时结构化报错，不假装成功。
+引擎（WeintekMcp.exe，现有 weintek-mcp-new 底子）本身是 MCP 服务：
+initialize 握手后 tools/call 调用 eb_* 工具。引擎只做在线操作
+（剪贴板/切窗/读回/编译/模拟/截图/界面兜底），不做离线生成。
+引擎缺失时结构化报错，不假装成功。
 """
 import json
 import subprocess
@@ -18,6 +20,7 @@ class EngineClient:
         self._proc = None
         self._lock = threading.Lock()
         self._seq = 0
+        self._initialized = False
 
     def available(self):
         return bool(self.engine_path) and Path(self.engine_path).exists()
@@ -37,34 +40,75 @@ class EngineClient:
             text=True, encoding="utf-8", bufsize=1)
         return self._proc
 
+    # 本项目工具名 -> 引擎工具名（界面兜底四件套在引擎里是 eb_ui_action）
+    _TOOL_MAP = {
+        "eb_ui_screenshot": ("eb_screenshot", {}),
+        "eb_ui_click": ("eb_ui_action", {"action": "click"}),
+        "eb_ui_type": ("eb_ui_action", {"action": "send_keys"}),
+        "eb_ui_hotkey": ("eb_ui_action", {"action": "send_keys"}),
+        "eb_calibrate_geometry": ("eb_read_window", {}),
+    }
+
+    def _rpc(self, proc, method, params, timeout):
+        self._seq += 1
+        req = {"jsonrpc": "2.0", "id": self._seq,
+               "method": method, "params": params or {}}
+        try:
+            proc.stdin.write(json.dumps(req, ensure_ascii=False) + "\n")
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError) as e:
+            self._proc = None
+            self._initialized = False
+            self._initialized = False
+            raise EngineUnavailable(f"引擎进程写入失败（已标记重启）: {e}")
+        line = self._readline(proc, timeout)
+        if line is None:
+            self._proc = None
+            self._initialized = False
+            raise EngineUnavailable(
+                f"引擎响应超时（{timeout}s），进程已标记重启", {"method": method})
+        try:
+            resp = json.loads(line)
+        except ValueError:
+            raise EngineUnavailable(f"引擎响应不是 JSON: {line[:200]!r}")
+        if resp.get("error"):
+            err = resp["error"]
+            raise EngineUnavailable(
+                err.get("message", str(err)) if isinstance(err, dict) else str(err),
+                {"method": method, "engine_error": err})
+        return resp.get("result", {})
+
     def call(self, method, params=None, timeout=None):
-        """JSONL 请求/响应：{"id":n,"method":...,"params":{...}} -> {"id":n,"result":...}"""
+        """经 MCP tools/call 调用引擎 eb_* 工具，返回解析后的结果。"""
+        timeout = timeout or self.timeout
         with self._lock:
             proc = self._ensure_proc()
-            self._seq += 1
-            req = {"id": self._seq, "method": method, "params": params or {}}
-            try:
-                proc.stdin.write(json.dumps(req, ensure_ascii=False) + "\n")
-                proc.stdin.flush()
-            except (BrokenPipeError, OSError) as e:
-                self._proc = None
-                raise EngineUnavailable(f"引擎进程写入失败（已标记重启）: {e}")
-            line = self._readline(proc, timeout or self.timeout)
-            if line is None:
-                self._proc = None
-                raise EngineUnavailable(
-                    f"引擎响应超时（{timeout or self.timeout}s），进程已标记重启",
-                    {"method": method})
-            try:
-                resp = json.loads(line)
-            except ValueError:
-                raise EngineUnavailable(f"引擎响应不是 JSON: {line[:200]!r}")
-            if "error" in resp and resp["error"]:
-                err = resp["error"]
-                raise EngineUnavailable(
-                    err.get("message", str(err)) if isinstance(err, dict) else str(err),
-                    {"method": method, "engine_error": err})
-            return resp.get("result", resp)
+            if not self._initialized:
+                self._rpc(proc, "initialize",
+                          {"protocolVersion": "2024-11-05",
+                           "capabilities": {},
+                           "clientInfo": {"name": "EBPro-Muse", "version": "0.1.0"}},
+                          timeout)
+                self._initialized = True
+            tool, extra = self._TOOL_MAP.get(method, (method, {}))
+            arguments = {**extra, **(params or {})}
+            result = self._rpc(proc, "tools/call",
+                               {"name": tool, "arguments": arguments}, timeout)
+            if isinstance(result, dict) and result.get("isError"):
+                text = ""
+                for item in result.get("content", []):
+                    text += item.get("text", "")
+                raise EngineUnavailable(text or f"引擎工具 {tool} 返回错误",
+                                        {"method": method, "engine_tool": tool})
+            # MCP content 文本通常是 JSON，解析后返回结构化结果
+            if isinstance(result, dict) and result.get("content"):
+                text = "".join(i.get("text", "") for i in result["content"]
+                               if isinstance(i, dict))
+                try:
+                    return json.loads(text)
+                except ValueError:
+                    return {"text": text}
+            return result
 
     def _readline(self, proc, timeout):
         result = {}

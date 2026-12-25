@@ -300,18 +300,20 @@ class TestMCPServer(unittest.TestCase):
 
 
 class TestEngineClientContract(unittest.TestCase):
-    def test_jsonl_roundtrip_with_fake_engine_process(self):
+    def test_mcp_roundtrip_with_fake_engine_process(self):
         with tempfile.TemporaryDirectory() as td:
             fake = Path(td) / "fake_engine.py"
             fake.write_text(
                 "import sys, json\n"
                 "for line in sys.stdin:\n"
                 "    req = json.loads(line)\n"
-                "    print(json.dumps({'id': req['id'], 'result': "
-                "{'echo': req['method']}}), flush=True)\n",
+                "    if req['method'] == 'initialize':\n"
+                "        result = {'protocolVersion': '2024-11-05', 'serverInfo': {'name': 'weintek-mcp'}}\n"
+                "    else:\n"
+                "        result = {'content': [{'type': 'text', 'text': json.dumps({'echo': req['params']['name']})}], 'isError': False}\n"
+                "    print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}), flush=True)\n",
                 encoding="utf-8")
             client = EngineClient(engine_path=sys.executable, timeout=10)
-            # 用 python 解释器 + 脚本参数的等价路径验证 JSONL 契约
             import subprocess
             client._proc = subprocess.Popen(
                 [sys.executable, str(fake)], stdin=subprocess.PIPE,
@@ -319,6 +321,8 @@ class TestEngineClientContract(unittest.TestCase):
             try:
                 self.assertEqual(client.call("eb_read_window", {"window_id": 11}),
                                  {"echo": "eb_read_window"})
+                self.assertEqual(client.call("eb_ui_click", {"x": 1, "y": 2}),
+                                 {"echo": "eb_ui_action"})
             finally:
                 client.close()
 
