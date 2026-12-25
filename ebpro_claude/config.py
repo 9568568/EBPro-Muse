@@ -31,8 +31,9 @@ def load_config(path=None):
             from .errors import ValidationError
             raise ValidationError(f"指定的配置文件不存在: {c}")
     if not cfg.get("engine_path"):
-        for cand in (Path("engine/WeintekMcp.exe"),
-                     Path(__file__).resolve().parent.parent / "engine" / "WeintekMcp.exe"):
+        root = Path(__file__).resolve().parent.parent / "engine"
+        for cand in (Path("engine/WeintekMcp.exe"), root / "WeintekMcp.exe",
+                     root / "dist" / "WeintekMcp.exe"):
             if cand.exists():
                 cfg["engine_path"] = str(cand)
                 break

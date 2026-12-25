@@ -54,8 +54,12 @@ MCP 配置（粘贴到 Agent 配置即用）：
 - 检查组：eb_lint、eb_doctor、eb_capabilities
 
 离线工具在 Python 内直接执行；在线工具（粘贴/切窗/编译/模拟/截图）经
-`engine/WeintekMcp.exe`（现有 weintek-mcp-new 底子）执行，见 [engine/README.md](engine/README.md)。
-引擎缺失时在线工具返回结构化错误，离线工具不受影响。
+C# 引擎执行。引擎源码已随仓库发布（上游 hanlele888/weintek-mcp v1.9.0
+MIT vendored + 497s/MT8106iP/LS 驱动档案改造），Windows 构建后可用，
+见 [engine/README.md](engine/README.md) 与 [engine/PROFILE-497S.md](engine/PROFILE-497S.md)。
+引擎 exe 缺失时在线工具返回结构化错误，离线工具不受影响。
+引擎元件含 word_lamp/word_switch/option_list、读写分离、安全启用条件
+（上游 421s 实机验证；497s+LS 组合待 Windows 实机验证）。
 
 ## .emtp 内部格式
 

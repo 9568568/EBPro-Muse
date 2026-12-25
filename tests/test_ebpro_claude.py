@@ -204,7 +204,7 @@ class FakeEngine:
         self.calls.append((method, params))
         if method == "eb_manage_window":
             if params.get("action") == "switch":
-                self.current_window = params["window_id"]
+                self.current_window = params["windowId"]
             return {"current_window": self.current_window}
         if method == "eb_read_window":
             return {"objects": [{"type": "numeric", "tag": "温度_32F",

@@ -15,6 +15,13 @@ h2{font-size:15px;color:#8fb8dd;margin:0 0 8px}
 .toggle_switch{background:#24506e;border:1px solid #3f87b8;color:#eaf4ff}
 .function_key{background:#22384f;border:1px solid #3a5a7a;color:#cfe0f0}
 .function_key.active{background:#2e6da4;color:#fff}
+.word_lamp{background:#243447;border:1px solid #4a6a8a;color:#cfe0f0}
+.word_switch{background:#24506e;border:1px solid #3f87b8;color:#eaf4ff}
+.option_list{background:#1c2a3a;border:1px solid #3a5a7a;color:#cfe0f0;justify-content:flex-start}
+.set_bit{background:#24506e;border:1px solid #3f87b8;color:#eaf4ff}
+.ascii{background:#0d141c;border:1px solid #2e7d6b;color:#57e6b8;font-family:Consolas,monospace}
+.rect{background:#1e2c3d;border:1px solid #33475e}
+.func_key{background:#22384f;border:1px solid #3a5a7a;color:#cfe0f0}
 .alarm_display{background:#141c26;border:1px dashed #8a5a2e;color:#f0c98a;align-items:flex-start}
 .meta{color:#7d93a8;font-size:12px;margin:8px 0 24px}
 """
@@ -35,6 +42,10 @@ def render_preview_html(spec):
             label = o.get("label") or o.get("tag") or o["type"]
             if o["type"] == "numeric" and o.get("tag"):
                 label = f"{o['tag']} 0.00"
+            if o["type"] in ("word_lamp", "word_switch") and o.get("states"):
+                label = " / ".join(o["states"][:4])
+            if o["type"] == "option_list" and o.get("items"):
+                label = o["items"][0] + " ▾"
             if o["type"] == "alarm_display":
                 label = f"报警/事件显示（类别 {o.get('category_range','0-255')}，共 {o.get('alarm_count',0)} 条）"
             cls = o["type"] + (" active" if o.get("active") else "")
