@@ -45,7 +45,8 @@ MCP 配置（粘贴到 Agent 配置即用）：
 
 - 工程组：eb_project_info、eb_manage_window、eb_paste_objects、eb_read_window、
   eb_compile、eb_simulate、eb_screenshot、eb_backup、eb_generate_project、
-  eb_workspace_create、eb_deliver、eb_emtp_inspect、eb_emtp_verify
+  eb_workspace_create、eb_deliver、eb_emtp_inspect、eb_emtp_verify、
+  eb_emtp_set_strings
 - 点表组：eb_import_tags、eb_import_alarms、eb_tag_lookup、eb_binding_audit
 - 画面组：eb_preview_html、eb_build_from_iotable、eb_capture_template、eb_calibrate_geometry
 - 界面兜底组：eb_ui_screenshot、eb_ui_click、eb_ui_type、eb_ui_hotkey
@@ -79,4 +80,4 @@ python -m unittest discover -s tests -v   # 或 pytest
 
 ## 许可
 
-MIT（建议）。仓库不含现场工程、点表、凭据。
+MIT，见 [LICENSE](LICENSE)。仓库不含现场工程、点表、凭据。

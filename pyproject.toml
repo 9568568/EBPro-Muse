@@ -8,7 +8,8 @@ version = "0.1.0"
 description = "EBPro-Muse: MCP server for Weintek EasyBuilder Pro (Python主体 + C#引擎)"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = []
 
 [project.optional-dependencies]
