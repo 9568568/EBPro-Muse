@@ -294,6 +294,25 @@ class TestMCPServer(unittest.TestCase):
         self.assertTrue(resp["result"]["isError"])
         self.assertIn("confirmation_required", resp["result"]["content"][0]["text"])
 
+    def test_protocol_negotiation(self):
+        resp = self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                   "params": {"protocolVersion": "2025-06-18"}})
+        self.assertEqual(resp["result"]["protocolVersion"], "2025-06-18")
+        resp = self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                   "params": {"protocolVersion": "1999-01-01"}})
+        self.assertEqual(resp["result"]["protocolVersion"], "2024-11-05")
+
+    def test_malformed_messages_do_not_crash(self):
+        import io
+        self.assertEqual(self.server.handle([1, 2])["error"]["code"], -32600)
+        resp = self.server.handle({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                                   "params": "not-an-object"})
+        self.assertEqual(resp["error"]["code"], -32602)
+        out = io.StringIO()
+        self.server.serve(stdin=io.StringIO("not json\n[1,2]\n"), stdout=out)
+        lines = [json.loads(x) for x in out.getvalue().splitlines()]
+        self.assertEqual([x["error"]["code"] for x in lines], [-32700, -32600])
+
     def test_notification_no_response(self):
         self.assertIsNone(self.server.handle(
             {"jsonrpc": "2.0", "method": "notifications/initialized"}))
