@@ -8,6 +8,7 @@
 - 技术方案：[TECH.md](TECH.md)
 - 设计方案全文：[DESIGN.md](DESIGN.md)
 - .emtp 文件结构反编译记录：[docs/EMTP_FORMAT.md](docs/EMTP_FORMAT.md)
+- 路线图（四项同类项目借鉴的排期与许可证边界）：[ROADMAP.md](ROADMAP.md)
 
 ## 三条入口
 
