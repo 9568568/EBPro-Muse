@@ -88,6 +88,18 @@ class TestLint(unittest.TestCase):
         result = lint_spec(spec, profile)
         self.assertTrue(result["ok"], result["issues"])
 
+    def test_lint_accepts_ls_hex_bit_address(self):
+        # LS XGB 位地址位号为十六进制（P0000.A / M0001.F），lint 不得误报非法
+        spec, _ = make_spec()
+        spec["windows"][0]["objects"].append(
+            {"type": "bit_lamp", "x": 24, "y": 300, "w": 48, "h": 32,
+             "tag": "左给料启动", "address": "P0000.A"})
+        spec["windows"][0]["objects"].append(
+            {"type": "bit_lamp", "x": 120, "y": 300, "w": 48, "h": 32,
+             "tag": "右给料停止", "address": "M0001.F"})
+        result = lint_spec(spec, load_profile("ebpro-497s-mt8106ip"))
+        self.assertFalse([i for i in result["issues"] if "地址非法" in i["message"]])
+
     def test_lint_catches_bounds_and_bg_state(self):
         spec, _ = make_spec()
         spec["windows"][0]["background_state"] = 1  # 运行总览误引报警页状态
