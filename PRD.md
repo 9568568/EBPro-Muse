@@ -84,22 +84,28 @@ EBPro-Muse 是给 AI Agent 使用的威纶通 EasyBuilder Pro MCP 服务，运�
 
 ## 6. 技术方案
 
+技术路线（2026-12-25 用户拍板）：**Python 主体 + C# 引擎**。
+
 ```
 Agent (Muse/Codex/Muse)
    │ stdio JSON-RPC (MCP)
    ▼
-EBPro-Muse (.NET 10, 单进程, Windows)
+EBPro-Muse Python 主体 (Windows)
    ├─ 工具层：工程 / 点表 / 画面 / 界面兜底 / 检查 五组
    ├─ 离线引擎：.emtp 解析/生成（无损门禁、profile 限定）
-   ├─ 剪贴板引擎：模板变形 + 版本档案注入
    ├─ 校验引擎：地址/标签/布局 lint（离线）
    ├─ 预览引擎：规格 JSON → HTML 预览（离线）
-   └─ EBPro 桥：窗口切换、粘贴、编译、模拟、截图
-        ▼
-   EasyBuilder Pro（本机）
+   └─ 子进程调用 C# 引擎 (WeintekMcp.exe, 现有底子)
+        ├─ 剪贴板引擎：模板变形 + 版本档案注入
+        ├─ read_window 全属性反向解码
+        └─ EBPro 桥：窗口切换、粘贴、编译、模拟、截图
+             ▼
+        EasyBuilder Pro（本机）
 ```
 
-- 语言：C#/.NET 10，单文件发布，免安装（lite/standalone 两包）。
+- Python 主体：离线生成、点表、预览、lint、MCP 工具层，开发速度快，参考 SuperEBPro 等 Python 项目。
+- C# 引擎：复用现有 weintek-mcp-new 已实测能力（497s+MT8106iP+LS），在线粘贴/切窗/读回不重写。
+- 分发：Python 主体打包 exe 或要求 Python 3.12+；C# 引擎单文件发布随包附带。
 - 规格 JSON 为唯一源：预览、生成、校验、读回比对共用同一规格。
 - read_window 全属性反向解码为地基：坐标、双地址、权限、互锁、上下限全读回，支撑几何修正、绑定审计、人工改动回收。
 - 风格指南成文：深色工业风默认，配色/字号/按钮尺寸/页型有据可依。
