@@ -40,6 +40,8 @@ def _pick(row, keys):
 
 
 def _read_rows(path=None, text=None):
+    if text is None and not path:
+        raise ValidationError("点表导入须提供 path（文件路径）或 text（CSV 文本）其一")
     if text is not None:
         return list(csv.DictReader(io.StringIO(text)))
     p = Path(path)

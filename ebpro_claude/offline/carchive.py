@@ -46,7 +46,8 @@ def read_cstringw(data, offset):
 
 def encode_cstringw(s):
     if len(s) > 255:
-        raise ValueError("CStringW 单字节长度上限 255 字符")
+        from ..errors import ValidationError
+        raise ValidationError(f"CStringW 单字节长度上限 255 字符，得到 {len(s)}")
     return b"\xff\xfe\xff" + bytes([len(s)]) + s.encode("utf-16-le")
 
 

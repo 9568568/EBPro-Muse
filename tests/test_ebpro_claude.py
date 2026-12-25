@@ -420,5 +420,72 @@ class TestEmtpContainer(unittest.TestCase):
         self.assertIn("运行总览", r["strings_added"])
 
 
+class TestArgumentValidation(unittest.TestCase):
+    def setUp(self):
+        self.registry = build_registry(engine=FakeEngine())
+
+    def test_missing_required_arg_is_validation_error(self):
+        for name, args in (("eb_project_info", {}), ("eb_lint", {}),
+                           ("eb_tag_lookup", {"tags": []}),
+                           ("eb_import_tags", {}), ("eb_ui_click", {"x": 1})):
+            with self.assertRaises(ValidationError, msg=name):
+                self.registry.call(name, args)
+
+    def test_wrong_arg_type_is_validation_error(self):
+        with self.assertRaises(ValidationError):
+            self.registry.call("eb_project_info", {"path": 123})
+        with self.assertRaises(ValidationError):
+            self.registry.call("eb_manage_window",
+                               {"action": "switch", "window_id": True})
+
+    def test_manage_window_action_validated_before_engine(self):
+        with self.assertRaises(ValidationError):
+            self.registry.call("eb_manage_window", {"action": "bogus"})
+        with self.assertRaises(ValidationError):
+            self.registry.call("eb_manage_window", {"action": "switch"})
+
+    def test_workspace_name_no_traversal(self):
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(ValidationError):
+                create_workspace(td, "../escape")
+
+    def test_deliver_duplicate_basename_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            (td / "a").mkdir(); (td / "b").mkdir()
+            (td / "a" / "x.txt").write_text("a")
+            (td / "b" / "x.txt").write_text("b")
+            with self.assertRaises(ValidationError):
+                deliver_package(td / "out", [str(td / "a" / "x.txt"),
+                                             str(td / "b" / "x.txt")])
+
+    def test_backup_same_second_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "proj.emtp"
+            src.write_bytes(b"v1")
+            r1 = self.registry.call("eb_backup", {"path": str(src)})
+            src.write_bytes(b"v2-longer")
+            r2 = self.registry.call("eb_backup", {"path": str(src)})
+            self.assertNotEqual(r1["backup"], r2["backup"])
+            self.assertEqual(Path(r1["backup"]).read_bytes(), b"v1")
+
+    def test_set_strings_occurrence_and_duplicate_guards(self):
+        from ebpro_claude.offline.carchive import encode_cstringw
+        from ebpro_claude.offline.container import ContainerInfo, pack
+        plain = encode_cstringw("窗口_011") + b"\x00" * 32
+        data = pack(ContainerInfo(492, 495, "6.10.02.497", 38, 0, True), plain)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "in.emtp"; src.write_bytes(data)
+            with self.assertRaises(ValidationError):
+                self.registry.call("eb_emtp_set_strings", {
+                    "path": str(src), "output_path": str(Path(td) / "o.emtp"),
+                    "replacements": [{"old": "窗口_011", "new": "x", "occurrence": 5}]})
+            with self.assertRaises(ValidationError):
+                self.registry.call("eb_emtp_set_strings", {
+                    "path": str(src), "output_path": str(Path(td) / "o.emtp"),
+                    "replacements": [{"old": "窗口_011", "new": "x"},
+                                     {"old": "窗口_011", "new": "y"}]})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -54,6 +54,8 @@ def validate_spec(data):
         wid = w.get("id")
         if wid is None:
             problems.append("窗口缺 id")
+        elif not isinstance(wid, int) or isinstance(wid, bool):
+            problems.append(f"窗口 id 必须是整数，得到 {wid!r}")
         elif wid in seen_windows:
             problems.append(f"窗口 id 重复: {wid}")
         seen_windows.add(wid)

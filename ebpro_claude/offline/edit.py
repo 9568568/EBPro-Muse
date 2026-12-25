@@ -31,7 +31,12 @@ def replace_cstringw_fields(data, replacements):
             raise ValidationError(
                 f"字符串 {old!r} 命中 {len(hits)} 处，须指定 occurrence 防改错字段",
                 {"offsets": [h["offset"] for h in hits]})
-        hit = hits[rep.get("occurrence", 0)]
+        occurrence = rep.get("occurrence", 0)
+        if not isinstance(occurrence, int) or isinstance(occurrence, bool) \
+                or not 0 <= occurrence < len(hits):
+            raise ValidationError(
+                f"occurrence={occurrence!r} 超出 {old!r} 的命中范围（共 {len(hits)} 处）")
+        hit = hits[occurrence]
         old_bytes = encode_cstringw(old)
         start = hit["offset"]
         if plain[start:start + len(old_bytes)] != old_bytes:
@@ -39,6 +44,9 @@ def replace_cstringw_fields(data, replacements):
         edits.append({"old": old, "new": new, "offset": start,
                       "old_len": len(old_bytes),
                       "new_bytes": encode_cstringw(new)})
+    offsets = [e["offset"] for e in edits]
+    if len(set(offsets)) != len(offsets):
+        raise ValidationError("同一字段被重复指定替换，拒绝执行")
     # 从后往前替换，避免偏移失效
     new_plain = plain
     for e in sorted(edits, key=lambda x: x["offset"], reverse=True):

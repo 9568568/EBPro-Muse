@@ -55,7 +55,27 @@ class ToolRegistry:
         if tool is None:
             raise ValidationError(f"未知工具 {name!r}",
                                   {"available": sorted(self._tools)})
-        result = tool["handler"](arguments or {})
+        arguments = arguments or {}
+        if not isinstance(arguments, dict):
+            raise ValidationError(f"工具 {name} 参数必须是 JSON 对象")
+        schema = tool["inputSchema"]
+        missing = [k for k in schema.get("required", []) if arguments.get(k) is None]
+        if missing:
+            raise ValidationError(f"工具 {name} 缺必填参数: {missing}",
+                                  {"required": schema.get("required", [])})
+        _types = {"string": str, "integer": int, "number": (int, float),
+                  "boolean": bool, "array": list, "object": dict}
+        for key, spec in schema.get("properties", {}).items():
+            value = arguments.get(key)
+            want = _types.get(spec.get("type"))
+            if value is None or want is None:
+                continue
+            if isinstance(value, bool) and spec.get("type") != "boolean":
+                raise ValidationError(f"工具 {name} 参数 {key} 类型应为 {spec['type']}")
+            if not isinstance(value, want):
+                raise ValidationError(
+                    f"工具 {name} 参数 {key} 类型应为 {spec['type']}，得到 {type(value).__name__}")
+        result = tool["handler"](arguments)
         if isinstance(result, dict):
             result.setdefault("tool", name)
         return result
@@ -75,7 +95,9 @@ class ToolRegistry:
         A("eb_project_info", "工程", "工程文件信息：大小/哈希/无损往返状态",
           _obj({"path": _S}, ["path"]), self._project_info)
         A("eb_manage_window", "工程", "窗口管理：建窗/切窗/删窗（删窗须 confirm=true），切窗回读窗口号核对",
-          _obj({"action": _S, "window_id": {"type": "integer"}, "confirm": {"type": "boolean"}},
+          _obj({"action": {"type": "string",
+                           "enum": ["create", "switch", "delete", "clear"]},
+                "window_id": {"type": "integer"}, "confirm": {"type": "boolean"}},
                ["action"]), self._manage_window)
         A("eb_paste_objects", "工程", "元件批量粘贴：剪贴板原生格式零偏移直贴，粘前校验、粘后读回比对",
           _obj({"window_id": {"type": "integer"}, "objects": {"type": "array"},
@@ -92,7 +114,8 @@ class ToolRegistry:
           _obj({"path": _S, "backup_dir": _S}, ["path"]), self._backup)
         A("eb_generate_project", "工程", "离线生成工程：模板克隆+plan/apply+哈希门禁，输出新文件",
           _obj({"spec": _SPEC, "template_path": _S, "output_path": _S,
-                "plan": {"type": "object"}, "overwrite": {"type": "boolean"}},
+                "plan": {"type": "object"}, "overwrite": {"type": "boolean"},
+                "plan_only": {"type": "boolean"}},
                ["spec", "template_path", "output_path"]), self._generate_project)
         A("eb_workspace_create", "工程", "创建隔离工作区（project/spec/iotable/reports/screenshots）",
           _obj({"name": _S, "base_dir": _S}, ["name"]), self._workspace_create)
@@ -132,11 +155,18 @@ class ToolRegistry:
           _obj({"spec_objects": {"type": "array"}, "readback_objects": {"type": "array"},
                 "tolerance": {"type": "number"}}), self._calibrate)
         # 界面兜底组（4）
+        _ui_schemas = {
+            "eb_ui_screenshot": _obj({}),
+            "eb_ui_click": _obj({"x": {"type": "integer"}, "y": {"type": "integer"}},
+                                ["x", "y"]),
+            "eb_ui_type": _obj({"text": _S}, ["text"]),
+            "eb_ui_hotkey": _obj({"keys": _S}, ["keys"]),
+        }
         for name, desc in (("eb_ui_screenshot", "界面截图兜底"),
                            ("eb_ui_click", "坐标点击兜底（点击后回截图）"),
                            ("eb_ui_type", "键盘输入兜底"),
                            ("eb_ui_hotkey", "快捷键兜底")):
-            A(name, "界面兜底", desc, _obj({}),
+            A(name, "界面兜底", desc, _ui_schemas[name],
               (lambda n: lambda a: self._engine_call(n, a))(name))
         # 检查组（3）
         A("eb_lint", "检查", "规格 lint：越界/重叠/地址非法/背景状态号误引",
@@ -154,6 +184,11 @@ class ToolRegistry:
 
     def _manage_window(self, a):
         action = a["action"]
+        if action not in ("create", "switch", "delete", "clear"):
+            raise ValidationError(
+                f"未知窗口操作 {action!r}（支持 create/switch/delete/clear）")
+        if action in ("switch", "delete", "clear") and a.get("window_id") is None:
+            raise ValidationError(f"{action} 窗口须指定 window_id")
         if action in ("delete", "clear") and not a.get("confirm"):
             raise ConfirmationRequired(
                 f"{action} 窗口是破坏性操作，须显式 confirm=true（门禁 8）；清窗默认保留背景图",
@@ -208,7 +243,12 @@ class ToolRegistry:
         import time
         dst_dir = Path(a.get("backup_dir") or src.parent)
         dst_dir.mkdir(parents=True, exist_ok=True)
-        dst = dst_dir / f"{src.stem}.bak-{time.strftime('%Y%m%d%H%M%S')}{src.suffix}"
+        stamp = time.strftime('%Y%m%d%H%M%S')
+        dst = dst_dir / f"{src.stem}.bak-{stamp}{src.suffix}"
+        n = 1
+        while dst.exists():  # 同秒重复备份不覆盖上一份
+            n += 1
+            dst = dst_dir / f"{src.stem}.bak-{stamp}-{n}{src.suffix}"
         shutil.copy2(src, dst)
         from ..offline import sha256_file
         return {"backup": str(dst), "sha256": sha256_file(dst), "size": dst.stat().st_size}

@@ -28,7 +28,7 @@ def render_preview_html(spec):
              f"<title>EBPro-Muse 预览 {html.escape(str(hmi.get('model','')))}</title>",
              f"<style>{_CSS}</style></head><body>"]
     for w in spec.get("windows", []):
-        parts.append(f"<div class='page'><h2>W{w['id']} {html.escape(str(w.get('title','')))}"
+        parts.append(f"<div class='page'><h2>W{html.escape(str(w['id']))} {html.escape(str(w.get('title','')))}"
                      f"（背景状态 {w.get('background_state')}）</h2>")
         parts.append(f"<div class='screen' style='width:{int(width*scale)}px;height:{int(height*scale)}px'>")
         for o in w.get("objects", []):
