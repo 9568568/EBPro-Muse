@@ -457,6 +457,34 @@ class TestEmtpContainer(unittest.TestCase):
         self.assertIn("运行总览", r["strings_added"])
 
 
+class TestCLI(unittest.TestCase):
+    def test_config_flag_wired_and_errors_clean(self):
+        from ebpro_claude.__main__ import main
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "cfg.json"
+            cfg.write_text(json.dumps({"workspace_dir": "ws-x"}), encoding="utf-8")
+            import contextlib, io
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(["doctor", "--config", str(cfg)]), 0)
+            self.assertIn("ws-x", out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(["doctor", "--config", str(Path(td) / "nope.json")]), 1)
+            self.assertIn("validation_error", out.getvalue())
+
+    def test_lint_failure_exit_code(self):
+        from ebpro_claude.__main__ import main
+        spec, _ = make_spec()
+        spec["windows"][0]["objects"][1]["x"] = 99999
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "spec.json"
+            f.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+            import contextlib, io
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["lint", "--spec", str(f)]), 1)
+
+
 class TestArgumentValidation(unittest.TestCase):
     def setUp(self):
         self.registry = build_registry(engine=FakeEngine())
