@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>WeintekMcp</AssemblyName>
+    <RootNamespace>WeintekMcp</RootNamespace>
+    <Version>1.9.0</Version>
+    <Authors>wind.han</Authors>
+    <RepositoryUrl>https://github.com/hanlele888/weintek-mcp</RepositoryUrl>
+    <Description>Local MCP Server for Weintek EasyBuilder Pro industrial HMI automation</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="..\..\templates\*.bin" Link="templates\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

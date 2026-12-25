@@ -9,7 +9,6 @@ workspace/
 preview.html
 /spec.json
 engine/*.exe
-engine/templates/
 ebpro-claude.json
 *.bak-*
 DELIVERY.json
