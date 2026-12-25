@@ -9,6 +9,9 @@
 - 设计方案全文：[DESIGN.md](DESIGN.md)
 - .emtp 文件结构反编译记录：[docs/EMTP_FORMAT.md](docs/EMTP_FORMAT.md)
 - 路线图（四项同类项目借鉴的排期与许可证边界）：[ROADMAP.md](ROADMAP.md)
+- 同类项目对比与借鉴结论：[docs/ecosystem-comparison.md](docs/ecosystem-comparison.md)
+- 案例 XP1000C→MT8106iE 转换全过程：[docs/case-xp1000c-to-mt8106ie.md](docs/case-xp1000c-to-mt8106ie.md)
+- XP1000C 转换脚本：[examples/xp1000c-conversion/](examples/xp1000c-conversion/README.md)
 
 ## 三条入口
 
