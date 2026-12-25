@@ -326,6 +326,7 @@ class TestEngineClientContract(unittest.TestCase):
                 "import sys, json\n"
                 "for line in sys.stdin:\n"
                 "    req = json.loads(line)\n"
+                "    if 'id' not in req: continue\n"
                 "    if req['method'] == 'initialize':\n"
                 "        result = {'protocolVersion': '2024-11-05', 'serverInfo': {'name': 'weintek-mcp'}}\n"
                 "    else:\n"
@@ -344,6 +345,23 @@ class TestEngineClientContract(unittest.TestCase):
                                  {"echo": "eb_ui_action"})
             finally:
                 client.close()
+
+
+    def test_engine_timeout_kills_process(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = Path(td) / "hang_engine.py"
+            fake.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+            client = EngineClient(engine_path=sys.executable, timeout=1)
+            import subprocess
+            client._proc = subprocess.Popen(
+                [sys.executable, str(fake)], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", bufsize=1)
+            proc = client._proc
+            with self.assertRaises(EngineUnavailable):
+                client.call("eb_read_window", {"window_id": 11})
+            self.assertIsNotNone(proc.poll(), "超时后引擎进程应被终止")
+            self.assertIsNone(client._proc)
 
 
 class TestEmtpContainer(unittest.TestCase):
