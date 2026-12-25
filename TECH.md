@@ -52,7 +52,7 @@ C# 引擎 WeintekMcp.exe（现有 weintek-mcp-new 底子）
 
 - 来源：现有 weintek-mcp-new（hanlele888/weintek-mcp 改造版），.NET 10 单文件发布，随包附带 `engine/WeintekMcp.exe` 与 `engine/templates/`。
 - 已实测：EBPro V6.10.02.497s + MT8106iP + LS CPU DIRECT（驱动 ID 92、PW_Bit=1、MW_Bit=2、剪贴板头版本号 495、机型标志 0x002C）。
-- 接口：stdin 喂 JSONL 请求，stdout 回 JSONL 响应；工具名沿用现有 eb_* 命名，Python 侧做映射与参数校验。
+- 接口：MCP stdio JSON-RPC（initialize 握手后 tools/call）；工具名沿用现有 eb_* 命名，Python 侧做映射与参数校验。获取/构建见 engine/README.md。
 - 引擎只做在线操作，不做离线生成，避免双份逻辑。
 
 ## 4. 数据契约
@@ -153,5 +153,5 @@ EBPro-Muse/
   Windows BCrypt/OpenSSL EVP/纯 Python 兜底），零强制依赖。
 - `offline/carchive.py`：CStringW/std::wstring 读取、锚点扫描、内嵌资源扫描、
   控件类型码候选统计。
-- 工具新增 eb_emtp_inspect / eb_emtp_verify（共 28 个）。
+- 工具新增 eb_emtp_inspect / eb_emtp_verify / eb_emtp_set_strings（共 29 个）。
 - 格式证据与未摸清项见 docs/EMTP_FORMAT.md；字段级改写走跨度替换+回读比对。

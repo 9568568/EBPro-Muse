@@ -350,7 +350,7 @@ class ToolRegistry:
             {"name": "profiles", "ok": bool(profiles),
              "detail": f"已载入档案: {[p['name'] for p in profiles]}"},
             {"name": "engine", "ok": self.engine.available(),
-             "detail": f"C# 引擎: {getattr(self.engine, 'engine_path', None) or '未找到 engine/WeintekMcp.exe（在线工具不可用，离线工具不受影响）'}"},
+             "detail": f"C# 引擎: {getattr(self.engine, 'engine_path', None) or '未找到 engine/WeintekMcp.exe（在线工具不可用，离线工具不受影响；获取/构建见 engine/README.md）'}"},
         ]
         return {"ok": all(c["ok"] for c in checks if c["name"] != "engine"),
                 "version": __version__, "checks": checks,

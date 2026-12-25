@@ -8,3 +8,10 @@ workspace/
 *.cxob
 preview.html
 /spec.json
+engine/*.exe
+engine/templates/
+ebpro-claude.json
+*.bak-*
+DELIVERY.json
+SHA256SUMS.txt
+.env

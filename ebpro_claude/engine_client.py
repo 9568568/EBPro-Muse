@@ -32,7 +32,7 @@ class EngineClient:
             raise EngineUnavailable(
                 "C# 引擎不可用：在线操作（粘贴/切窗/编译/模拟/截图）需要引擎",
                 {"engine_path": self.engine_path,
-                 "hint": "把 WeintekMcp.exe 放到 engine/ 目录，或在配置里指定 engine_path；"
+                 "hint": "把 WeintekMcp.exe 放到 engine/ 目录，或在配置里指定 engine_path（获取/构建见 engine/README.md）；"
                          "离线工具（点表/规格/预览/lint/生成）不受影响"})
         self._proc = subprocess.Popen(
             [str(self.engine_path)], stdin=subprocess.PIPE,
