@@ -19,7 +19,7 @@ from ..lint import binding_audit, compare_geometry, lint_spec
 from ..offline import (analyze_project, apply_plan, create_workspace,
                        deliver_package, lossless_roundtrip, make_plan)
 from ..profiles import check_profile, list_profiles, load_profile
-from ..spec import Spec, build_five_page_spec, render_preview_html
+from ..spec import Spec, validate_object, build_five_page_spec, render_preview_html
 
 
 def _obj(props=None, required=None):
@@ -60,7 +60,29 @@ class ToolRegistry:
             result.setdefault("tool", name)
         return result
 
+    _PARAM_MAP = {
+        "eb_read_window": {"window_id": "windowId"},
+        "eb_capture_template": {"object_type": "templateName", "name": "templateName"},
+        "eb_compile": {"save_first": "saveFirst", "close_dialog_after": "closeDialogAfter",
+                       "screenshot_path": "screenshotPath"},
+        "eb_simulate": {"screenshot_path": "screenshotPath"},
+        "eb_manage_window": {"window_id": "windowId", "window_name": "windowName"},
+    }
+
+    def _translate(self, method, params):
+        mapping = self._PARAM_MAP.get(method, {})
+        out = {}
+        for k, v in (params or {}).items():
+            out[mapping.get(k, k)] = v
+        if method == "eb_simulate":
+            out.setdefault("mode", "start_and_capture")
+            out.pop("windows", None)
+        if method == "eb_compile":
+            out.pop("project_path", None)
+        return out
+
     def _engine_call(self, method, params):
+        params = self._translate(method, params)
         return {"result": self.engine.call(method, params),
                 "evidence_level": "readback"}
 
@@ -158,7 +180,7 @@ class ToolRegistry:
             raise ConfirmationRequired(
                 f"{action} 窗口是破坏性操作，须显式 confirm=true（门禁 8）；清窗默认保留背景图",
                 {"action": action, "window_id": a.get("window_id")})
-        result = self.engine.call("eb_manage_window", a)
+        result = self.engine.call("eb_manage_window", self._translate("eb_manage_window", a))
         # 切窗回读窗口号核对，防粘错窗
         if action == "switch" and isinstance(result, dict):
             current = result.get("current_window")
@@ -181,17 +203,26 @@ class ToolRegistry:
                           sorted({o["type"] for o in objects}))
         if not objects:
             raise ValidationError("无可粘贴元件（传 objects 或 spec+window_id）")
-        # 粘前校验：几何锁死
+        # 粘前校验：几何锁死 + v1.9.0 字段口径，非法不进引擎
         for o in objects:
-            for k in ("x", "y", "w", "h"):
-                if not isinstance(o.get(k), (int, float)):
-                    raise ValidationError(f"元件几何 {k} 必须是绝对数值: {o}")
+            problems = validate_object(o)
+            if problems:
+                raise ValidationError(f"元件校验失败: {problems}", {"object": o})
+        device = a.get("plc_device_name") or a.get("plcDeviceName")
+        if not device and a.get("spec"):
+            device = ((a["spec"].get("devices") or [{}])[0]).get("name")
+        if not device:
+            device = next((o.get("device") for o in objects if o.get("device")),
+                          "LS XBM/XBC/XGK CPU DIRECT")
+        # 先切窗核对，防粘错窗
+        self.engine.call("eb_manage_window",
+                         {"action": "switch", "windowId": a["window_id"]})
         result = self.engine.call("eb_paste_objects",
-                                  {"window_id": a["window_id"], "objects": objects})
+                                  {"objects": objects, "plcDeviceName": device})
         out = {"result": result, "pasted": len(objects), "evidence_level": "readback"}
         # 粘后读回比对
         try:
-            readback = self.engine.call("eb_read_window", {"window_id": a["window_id"]})
+            readback = self.engine.call("eb_read_window", {"windowId": a["window_id"]})
             rb_objects = readback.get("objects", []) if isinstance(readback, dict) else []
             out["geometry_check"] = compare_geometry(objects, rb_objects)
         except EBProError as e:
@@ -309,6 +340,9 @@ class ToolRegistry:
                        + ("" if platform.system() == "Windows" else "（在线操作需 Windows+EBPro，离线工具可用）")},
             {"name": "profiles", "ok": bool(profiles),
              "detail": f"已载入档案: {[p['name'] for p in profiles]}"},
+            {"name": "engine_source", "ok": (Path(__file__).resolve().parents[2]
+                                             / "engine" / "src").exists(),
+             "detail": "引擎源码 engine/src（上游 v1.9.0 + 497s/LS 改造）"},
             {"name": "engine", "ok": self.engine.available(),
              "detail": f"C# 引擎: {getattr(self.engine, 'engine_path', None) or '未找到 engine/WeintekMcp.exe（在线工具不可用，离线工具不受影响）'}"},
         ]
@@ -327,6 +361,10 @@ class ToolRegistry:
             "unsupported": ["cMT 系列（格式不同，抓包验证前不支持）",
                             "未抓包验证的驱动/控件（profile 限定拒绝）",
                             "自动下载到屏（工程师手动）"],
+            "engine": {"upstream": "hanlele888/weintek-mcp v1.9.0",
+                       "profile": "497s/MT8106iP/LS 改造",
+                       "verified_on_profile": False,
+                       "note": "引擎二进制须在 Windows 目标机 dotnet publish 到 engine/"},
             "tools": sorted(self._tools),
             "evidence_levels": ["readback 读回", "compile 官方编译",
                                 "simulate 离线模拟", "field 实机"],

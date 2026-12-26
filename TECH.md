@@ -17,8 +17,8 @@ Python 主体 ebpro_claude/
    ├─ iotable/         点表导入（CSV/Excel）、标签/报警解析
    ├─ lint/            地址/布局/绑定校验
    ├─ profiles/        版本档案 JSON（机型/EBPro 版本/驱动/编码）
-   └─ engine_client.py C# 引擎子进程客户端（JSONL 通信）
-        │ stdin/stdout JSONL
+   └─ engine_client.py C# 引擎子进程客户端（MCP stdio JSON-RPC）
+        │ stdin/stdout MCP JSON-RPC
         ▼
 C# 引擎 WeintekMcp.exe（现有 weintek-mcp-new 底子）
    ├─ 剪贴板引擎：模板变形 + 版本档案注入

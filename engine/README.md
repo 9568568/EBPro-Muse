@@ -1,10 +1,16 @@
 # C# 引擎（在线操作）
 
-把现有 weintek-mcp-new 改造版发布为单文件 `WeintekMcp.exe` 放到本目录，
-模板放 `engine/templates/`。Python 主体经 stdin/stdout JSONL 调用：
+引擎源码在本目录 `src/`（上游 hanlele888/weintek-mcp v1.9.0，MIT，
+497s/MT8106iP/LS 改造见 PROFILE-497S.md 与 patches/）。
+在 Windows 目标机发布到本目录：
 
-请求：`{"id": 1, "method": "eb_read_window", "params": {"window_id": 11}}`
-响应：`{"id": 1, "result": {...}}` 或 `{"id": 1, "error": {"message": "..."}}`
+```
+dotnet publish engine/src/WeintekMcp/WeintekMcp.csproj -c Release -o engine
+```
+
+模板在 `engine/templates/`（14 个 .bin）。Python 主体经 MCP stdio
+JSON-RPC 调用：initialize 握手后 tools/call，工具名 eb_*，
+参数为引擎口径（windowId/templateName/saveFirst 等，Python 层做翻译）。
 
 引擎负责：剪贴板模板变形 + 版本档案注入、read_window 全属性反向解码、
 窗口切换/粘贴、官方编译、离线模拟、截图、界面兜底（点击/输入/快捷键）、

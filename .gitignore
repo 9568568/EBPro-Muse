@@ -8,3 +8,11 @@ workspace/
 *.cxob
 preview.html
 /spec.json
+engine/*.exe
+engine/*.dll
+engine/*.pdb
+engine/*.deps.json
+engine/*.runtimeconfig.json
+demo-*
+diff2-*
+exp2-*

@@ -45,14 +45,14 @@ MCP 配置（粘贴到 Agent 配置即用）：
 
 - 工程组：eb_project_info、eb_manage_window、eb_paste_objects、eb_read_window、
   eb_compile、eb_simulate、eb_screenshot、eb_backup、eb_generate_project、
-  eb_workspace_create、eb_deliver、eb_emtp_inspect、eb_emtp_verify
+  eb_workspace_create、eb_deliver、eb_emtp_inspect、eb_emtp_verify、eb_emtp_set_strings
 - 点表组：eb_import_tags、eb_import_alarms、eb_tag_lookup、eb_binding_audit
 - 画面组：eb_preview_html、eb_build_from_iotable、eb_capture_template、eb_calibrate_geometry
 - 界面兜底组：eb_ui_screenshot、eb_ui_click、eb_ui_type、eb_ui_hotkey
 - 检查组：eb_lint、eb_doctor、eb_capabilities
 
 离线工具在 Python 内直接执行；在线工具（粘贴/切窗/编译/模拟/截图）经
-`engine/WeintekMcp.exe`（现有 weintek-mcp-new 底子）执行，见 [engine/README.md](engine/README.md)。
+`engine/WeintekMcp.exe`（上游 weintek-mcp v1.9.0 + 497s/LS 改造，源码在 engine/src）执行，见 [engine/README.md](engine/README.md)。
 引擎缺失时在线工具返回结构化错误，离线工具不受影响。
 
 ## .emtp 内部格式
