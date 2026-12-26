@@ -8,10 +8,6 @@
 - 技术方案：[TECH.md](TECH.md)
 - 设计方案全文：[DESIGN.md](DESIGN.md)
 - .emtp 文件结构反编译记录：[docs/EMTP_FORMAT.md](docs/EMTP_FORMAT.md)
-- 路线图（四项同类项目借鉴的排期与许可证边界）：[ROADMAP.md](ROADMAP.md)
-- 同类项目对比与借鉴结论：[docs/ecosystem-comparison.md](docs/ecosystem-comparison.md)
-- 案例 XP1000C→MT8106iE 转换全过程：[docs/case-xp1000c-to-mt8106ie.md](docs/case-xp1000c-to-mt8106ie.md)
-- XP1000C 转换脚本：[examples/xp1000c-conversion/](examples/xp1000c-conversion/README.md)
 
 ## 三条入口
 
@@ -49,20 +45,15 @@ MCP 配置（粘贴到 Agent 配置即用）：
 
 - 工程组：eb_project_info、eb_manage_window、eb_paste_objects、eb_read_window、
   eb_compile、eb_simulate、eb_screenshot、eb_backup、eb_generate_project、
-  eb_workspace_create、eb_deliver、eb_emtp_inspect、eb_emtp_verify、
-  eb_emtp_set_strings
+  eb_workspace_create、eb_deliver、eb_emtp_inspect、eb_emtp_verify
 - 点表组：eb_import_tags、eb_import_alarms、eb_tag_lookup、eb_binding_audit
 - 画面组：eb_preview_html、eb_build_from_iotable、eb_capture_template、eb_calibrate_geometry
 - 界面兜底组：eb_ui_screenshot、eb_ui_click、eb_ui_type、eb_ui_hotkey
 - 检查组：eb_lint、eb_doctor、eb_capabilities
 
 离线工具在 Python 内直接执行；在线工具（粘贴/切窗/编译/模拟/截图）经
-C# 引擎执行。引擎源码已随仓库发布（上游 hanlele888/weintek-mcp v1.9.0
-MIT vendored + 497s/MT8106iP/LS 驱动档案改造），Windows 构建后可用，
-见 [engine/README.md](engine/README.md) 与 [engine/PROFILE-497S.md](engine/PROFILE-497S.md)。
-引擎 exe 缺失时在线工具返回结构化错误，离线工具不受影响。
-引擎元件含 word_lamp/word_switch/option_list、读写分离、安全启用条件
-（上游 421s 实机验证；497s+LS 组合待 Windows 实机验证）。
+`engine/WeintekMcp.exe`（现有 weintek-mcp-new 底子）执行，见 [engine/README.md](engine/README.md)。
+引擎缺失时在线工具返回结构化错误，离线工具不受影响。
 
 ## .emtp 内部格式
 
@@ -88,4 +79,4 @@ python -m unittest discover -s tests -v   # 或 pytest
 
 ## 许可
 
-MIT，见 [LICENSE](LICENSE)。仓库不含现场工程、点表、凭据。
+MIT（建议）。仓库不含现场工程、点表、凭据。

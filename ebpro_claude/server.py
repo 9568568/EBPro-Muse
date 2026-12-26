@@ -10,7 +10,6 @@ from .errors import EBProError
 from .tools import build_registry
 
 PROTOCOL_VERSION = "2024-11-05"
-SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 
 
 class MCPServer:
@@ -19,22 +18,15 @@ class MCPServer:
 
     def handle(self, msg):
         """处理一条 JSON-RPC 消息，返回响应 dict 或 None（通知）。"""
-        if not isinstance(msg, dict):
-            return self._error(None, -32600, "请求必须是 JSON 对象")
         method = msg.get("method", "")
         msg_id = msg.get("id")
         params = msg.get("params") or {}
-        if not isinstance(params, dict):
-            return self._error(msg_id, -32602, "params 必须是 JSON 对象")
         if msg_id is None:  # notification
             return None
         try:
             if method == "initialize":
-                requested = params.get("protocolVersion")
                 result = {
-                    # 协议协商：客户端版本在支持清单内则回同版，否则回本端最新支持版
-                    "protocolVersion": requested if requested in SUPPORTED_PROTOCOLS
-                                       else PROTOCOL_VERSION,
+                    "protocolVersion": params.get("protocolVersion", PROTOCOL_VERSION),
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "EBPro-Muse", "version": __version__},
                 }
@@ -84,9 +76,6 @@ class MCPServer:
             try:
                 msg = json.loads(line)
             except ValueError:
-                resp = self._error(None, -32700, "JSON 解析失败")
-                stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
-                stdout.flush()
                 continue
             resp = self.handle(msg)
             if resp is not None:

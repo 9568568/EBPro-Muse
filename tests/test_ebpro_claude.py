@@ -88,18 +88,6 @@ class TestLint(unittest.TestCase):
         result = lint_spec(spec, profile)
         self.assertTrue(result["ok"], result["issues"])
 
-    def test_lint_accepts_ls_hex_bit_address(self):
-        # LS XGB 位地址位号为十六进制（P0000.A / M0001.F），lint 不得误报非法
-        spec, _ = make_spec()
-        spec["windows"][0]["objects"].append(
-            {"type": "bit_lamp", "x": 24, "y": 300, "w": 48, "h": 32,
-             "tag": "左给料启动", "address": "P0000.A"})
-        spec["windows"][0]["objects"].append(
-            {"type": "bit_lamp", "x": 120, "y": 300, "w": 48, "h": 32,
-             "tag": "右给料停止", "address": "M0001.F"})
-        result = lint_spec(spec, load_profile("ebpro-497s-mt8106ip"))
-        self.assertFalse([i for i in result["issues"] if "地址非法" in i["message"]])
-
     def test_lint_catches_bounds_and_bg_state(self):
         spec, _ = make_spec()
         spec["windows"][0]["background_state"] = 1  # 运行总览误引报警页状态
@@ -216,7 +204,7 @@ class FakeEngine:
         self.calls.append((method, params))
         if method == "eb_manage_window":
             if params.get("action") == "switch":
-                self.current_window = params["windowId"]
+                self.current_window = params["window_id"]
             return {"current_window": self.current_window}
         if method == "eb_read_window":
             return {"objects": [{"type": "numeric", "tag": "温度_32F",
@@ -306,25 +294,6 @@ class TestMCPServer(unittest.TestCase):
         self.assertTrue(resp["result"]["isError"])
         self.assertIn("confirmation_required", resp["result"]["content"][0]["text"])
 
-    def test_protocol_negotiation(self):
-        resp = self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                                   "params": {"protocolVersion": "2025-06-18"}})
-        self.assertEqual(resp["result"]["protocolVersion"], "2025-06-18")
-        resp = self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                                   "params": {"protocolVersion": "1999-01-01"}})
-        self.assertEqual(resp["result"]["protocolVersion"], "2024-11-05")
-
-    def test_malformed_messages_do_not_crash(self):
-        import io
-        self.assertEqual(self.server.handle([1, 2])["error"]["code"], -32600)
-        resp = self.server.handle({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
-                                   "params": "not-an-object"})
-        self.assertEqual(resp["error"]["code"], -32602)
-        out = io.StringIO()
-        self.server.serve(stdin=io.StringIO("not json\n[1,2]\n"), stdout=out)
-        lines = [json.loads(x) for x in out.getvalue().splitlines()]
-        self.assertEqual([x["error"]["code"] for x in lines], [-32700, -32600])
-
     def test_notification_no_response(self):
         self.assertIsNone(self.server.handle(
             {"jsonrpc": "2.0", "method": "notifications/initialized"}))
@@ -338,7 +307,6 @@ class TestEngineClientContract(unittest.TestCase):
                 "import sys, json\n"
                 "for line in sys.stdin:\n"
                 "    req = json.loads(line)\n"
-                "    if 'id' not in req: continue\n"
                 "    if req['method'] == 'initialize':\n"
                 "        result = {'protocolVersion': '2024-11-05', 'serverInfo': {'name': 'weintek-mcp'}}\n"
                 "    else:\n"
@@ -357,23 +325,6 @@ class TestEngineClientContract(unittest.TestCase):
                                  {"echo": "eb_ui_action"})
             finally:
                 client.close()
-
-
-    def test_engine_timeout_kills_process(self):
-        with tempfile.TemporaryDirectory() as td:
-            fake = Path(td) / "hang_engine.py"
-            fake.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
-            client = EngineClient(engine_path=sys.executable, timeout=1)
-            import subprocess
-            client._proc = subprocess.Popen(
-                [sys.executable, str(fake)], stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, encoding="utf-8", bufsize=1)
-            proc = client._proc
-            with self.assertRaises(EngineUnavailable):
-                client.call("eb_read_window", {"window_id": 11})
-            self.assertIsNotNone(proc.poll(), "超时后引擎进程应被终止")
-            self.assertIsNone(client._proc)
 
 
 class TestEmtpContainer(unittest.TestCase):
@@ -467,101 +418,6 @@ class TestEmtpContainer(unittest.TestCase):
         self.assertEqual(r["changed_regions"][0]["offset_a"], 203)
         self.assertIn("窗口_011", r["strings_removed"])
         self.assertIn("运行总览", r["strings_added"])
-
-
-class TestCLI(unittest.TestCase):
-    def test_config_flag_wired_and_errors_clean(self):
-        from ebpro_claude.__main__ import main
-        with tempfile.TemporaryDirectory() as td:
-            cfg = Path(td) / "cfg.json"
-            cfg.write_text(json.dumps({"workspace_dir": "ws-x"}), encoding="utf-8")
-            import contextlib, io
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                self.assertEqual(main(["doctor", "--config", str(cfg)]), 0)
-            self.assertIn("ws-x", out.getvalue())
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                self.assertEqual(main(["doctor", "--config", str(Path(td) / "nope.json")]), 1)
-            self.assertIn("validation_error", out.getvalue())
-
-    def test_lint_failure_exit_code(self):
-        from ebpro_claude.__main__ import main
-        spec, _ = make_spec()
-        spec["windows"][0]["objects"][1]["x"] = 99999
-        with tempfile.TemporaryDirectory() as td:
-            f = Path(td) / "spec.json"
-            f.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
-            import contextlib, io
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(main(["lint", "--spec", str(f)]), 1)
-
-
-class TestArgumentValidation(unittest.TestCase):
-    def setUp(self):
-        self.registry = build_registry(engine=FakeEngine())
-
-    def test_missing_required_arg_is_validation_error(self):
-        for name, args in (("eb_project_info", {}), ("eb_lint", {}),
-                           ("eb_tag_lookup", {"tags": []}),
-                           ("eb_import_tags", {}), ("eb_ui_click", {"x": 1})):
-            with self.assertRaises(ValidationError, msg=name):
-                self.registry.call(name, args)
-
-    def test_wrong_arg_type_is_validation_error(self):
-        with self.assertRaises(ValidationError):
-            self.registry.call("eb_project_info", {"path": 123})
-        with self.assertRaises(ValidationError):
-            self.registry.call("eb_manage_window",
-                               {"action": "switch", "window_id": True})
-
-    def test_manage_window_action_validated_before_engine(self):
-        with self.assertRaises(ValidationError):
-            self.registry.call("eb_manage_window", {"action": "bogus"})
-        with self.assertRaises(ValidationError):
-            self.registry.call("eb_manage_window", {"action": "switch"})
-
-    def test_workspace_name_no_traversal(self):
-        with tempfile.TemporaryDirectory() as td:
-            with self.assertRaises(ValidationError):
-                create_workspace(td, "../escape")
-
-    def test_deliver_duplicate_basename_refused(self):
-        with tempfile.TemporaryDirectory() as td:
-            td = Path(td)
-            (td / "a").mkdir(); (td / "b").mkdir()
-            (td / "a" / "x.txt").write_text("a")
-            (td / "b" / "x.txt").write_text("b")
-            with self.assertRaises(ValidationError):
-                deliver_package(td / "out", [str(td / "a" / "x.txt"),
-                                             str(td / "b" / "x.txt")])
-
-    def test_backup_same_second_not_overwritten(self):
-        with tempfile.TemporaryDirectory() as td:
-            src = Path(td) / "proj.emtp"
-            src.write_bytes(b"v1")
-            r1 = self.registry.call("eb_backup", {"path": str(src)})
-            src.write_bytes(b"v2-longer")
-            r2 = self.registry.call("eb_backup", {"path": str(src)})
-            self.assertNotEqual(r1["backup"], r2["backup"])
-            self.assertEqual(Path(r1["backup"]).read_bytes(), b"v1")
-
-    def test_set_strings_occurrence_and_duplicate_guards(self):
-        from ebpro_claude.offline.carchive import encode_cstringw
-        from ebpro_claude.offline.container import ContainerInfo, pack
-        plain = encode_cstringw("窗口_011") + b"\x00" * 32
-        data = pack(ContainerInfo(492, 495, "6.10.02.497", 38, 0, True), plain)
-        with tempfile.TemporaryDirectory() as td:
-            src = Path(td) / "in.emtp"; src.write_bytes(data)
-            with self.assertRaises(ValidationError):
-                self.registry.call("eb_emtp_set_strings", {
-                    "path": str(src), "output_path": str(Path(td) / "o.emtp"),
-                    "replacements": [{"old": "窗口_011", "new": "x", "occurrence": 5}]})
-            with self.assertRaises(ValidationError):
-                self.registry.call("eb_emtp_set_strings", {
-                    "path": str(src), "output_path": str(Path(td) / "o.emtp"),
-                    "replacements": [{"old": "窗口_011", "new": "x"},
-                                     {"old": "窗口_011", "new": "y"}]})
 
 
 if __name__ == "__main__":

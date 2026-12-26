@@ -7,8 +7,6 @@ import json
 import sys
 from pathlib import Path
 
-from .config import load_config
-from .errors import EBProError
 from .server import MCPServer
 from .tools import build_registry
 
@@ -29,23 +27,11 @@ def main(argv=None):
     parser.add_argument("--config", help="配置文件路径")
     args = parser.parse_args(argv)
 
-    try:
-        return _run(args, parser)
-    except EBProError as e:
-        _print(e.to_dict())
-        return 1
-    except (OSError, ValueError) as e:
-        _print({"error": "io_error", "message": str(e)})
-        return 1
-
-
-def _run(args, parser):
-    config = load_config(args.config)
     if args.command == "serve":
-        MCPServer(build_registry(config=config)).serve()
+        MCPServer().serve()
         return 0
 
-    registry = build_registry(config=config)
+    registry = build_registry()
     if args.command == "doctor":
         _print(registry.call("eb_doctor"))
     elif args.command == "capabilities":
@@ -81,9 +67,7 @@ def _run(args, parser):
                                 {"spec": spec, "output_path": args.out or "preview.html"})
             _print(out)
         else:
-            result = registry.call("eb_lint", {"spec": spec})
-            _print(result)
-            return 0 if result["ok"] else 1
+            _print(registry.call("eb_lint", {"spec": spec}))
     return 0
 
 

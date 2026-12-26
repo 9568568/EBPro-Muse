@@ -19,7 +19,7 @@ from ..lint import binding_audit, compare_geometry, lint_spec
 from ..offline import (analyze_project, apply_plan, create_workspace,
                        deliver_package, lossless_roundtrip, make_plan)
 from ..profiles import check_profile, list_profiles, load_profile
-from ..spec import Spec, build_five_page_spec, render_preview_html, validate_object
+from ..spec import Spec, build_five_page_spec, render_preview_html
 
 
 def _obj(props=None, required=None):
@@ -55,27 +55,7 @@ class ToolRegistry:
         if tool is None:
             raise ValidationError(f"未知工具 {name!r}",
                                   {"available": sorted(self._tools)})
-        arguments = arguments or {}
-        if not isinstance(arguments, dict):
-            raise ValidationError(f"工具 {name} 参数必须是 JSON 对象")
-        schema = tool["inputSchema"]
-        missing = [k for k in schema.get("required", []) if arguments.get(k) is None]
-        if missing:
-            raise ValidationError(f"工具 {name} 缺必填参数: {missing}",
-                                  {"required": schema.get("required", [])})
-        _types = {"string": str, "integer": int, "number": (int, float),
-                  "boolean": bool, "array": list, "object": dict}
-        for key, spec in schema.get("properties", {}).items():
-            value = arguments.get(key)
-            want = _types.get(spec.get("type"))
-            if value is None or want is None:
-                continue
-            if isinstance(value, bool) and spec.get("type") != "boolean":
-                raise ValidationError(f"工具 {name} 参数 {key} 类型应为 {spec['type']}")
-            if not isinstance(value, want):
-                raise ValidationError(
-                    f"工具 {name} 参数 {key} 类型应为 {spec['type']}，得到 {type(value).__name__}")
-        result = tool["handler"](arguments)
+        result = tool["handler"](arguments or {})
         if isinstance(result, dict):
             result.setdefault("tool", name)
         return result
@@ -95,34 +75,24 @@ class ToolRegistry:
         A("eb_project_info", "工程", "工程文件信息：大小/哈希/无损往返状态",
           _obj({"path": _S}, ["path"]), self._project_info)
         A("eb_manage_window", "工程", "窗口管理：建窗/切窗/删窗（删窗须 confirm=true），切窗回读窗口号核对",
-          _obj({"action": {"type": "string",
-                           "enum": ["create", "switch", "delete", "clear"]},
-                "window_id": {"type": "integer"}, "confirm": {"type": "boolean"}},
+          _obj({"action": _S, "window_id": {"type": "integer"}, "confirm": {"type": "boolean"}},
                ["action"]), self._manage_window)
-        A("eb_paste_objects", "工程", "元件批量粘贴：剪贴板原生格式零偏移直贴（引擎 v1.9 元件含 word_lamp/word_switch/option_list、读写分离、安全启用），粘前校验、粘后读回比对",
+        A("eb_paste_objects", "工程", "元件批量粘贴：剪贴板原生格式零偏移直贴，粘前校验、粘后读回比对",
           _obj({"window_id": {"type": "integer"}, "objects": {"type": "array"},
-                "spec": _SPEC, "plc_device": _S,
-                "clear_canvas_first": {"type": "boolean"}}, ["window_id"]),
-          self._paste_objects)
+                "spec": _SPEC}, ["window_id"]), self._paste_objects)
         A("eb_read_window", "工程", "读回窗口全部元件属性（坐标/地址/权限/互锁）",
           _obj({"window_id": {"type": "integer"}}), self._read_window)
-        A("eb_compile", "工程", "调用官方 EBPro 编译当前打开工程，回读错误/警告清单",
-          _obj({"save_first": {"type": "boolean"},
-                "close_dialog_after": {"type": "boolean"},
-                "screenshot_path": _S}), self._compile)
-        A("eb_simulate", "工程", "离线模拟启动并截图（mode=start_and_capture/start_only/stop）",
-          _obj({"mode": {"type": "string",
-                         "enum": ["start_and_capture", "start_only", "stop"]},
-                "screenshot_path": _S,
-                "close_after_capture": {"type": "boolean"}}), self._simulate)
+        A("eb_compile", "工程", "调用官方 EBPro 编译，回读错误/警告清单",
+          _obj({"project_path": _S}), lambda a: self._engine_call("eb_compile", a))
+        A("eb_simulate", "工程", "离线模拟逐页截图",
+          _obj({"windows": {"type": "array"}}), lambda a: self._engine_call("eb_simulate", a))
         A("eb_screenshot", "工程", "截取 EBPro 当前窗口",
           _obj({}), lambda a: self._engine_call("eb_screenshot", a))
         A("eb_backup", "工程", "备份工程文件（带时间戳副本+哈希）",
           _obj({"path": _S, "backup_dir": _S}, ["path"]), self._backup)
         A("eb_generate_project", "工程", "离线生成工程：模板克隆+plan/apply+哈希门禁，输出新文件",
           _obj({"spec": _SPEC, "template_path": _S, "output_path": _S,
-                "plan": {"type": "object"}, "overwrite": {"type": "boolean"},
-                "plan_only": {"type": "boolean"}},
+                "plan": {"type": "object"}, "overwrite": {"type": "boolean"}},
                ["spec", "template_path", "output_path"]), self._generate_project)
         A("eb_workspace_create", "工程", "创建隔离工作区（project/spec/iotable/reports/screenshots）",
           _obj({"name": _S, "base_dir": _S}, ["name"]), self._workspace_create)
@@ -155,25 +125,18 @@ class ToolRegistry:
         A("eb_build_from_iotable", "画面", "点表生成五页默认布局规格",
           _obj({"tags": {"type": "array"}, "alarms": {"type": "array"},
                 "profile": _S, "hmi_model": _S}, ["tags"]), self._build_from_iotable)
-        A("eb_capture_template", "画面", "抓取 EBPro 当前选中控件为母版存入 engine/templates（不猜编码）",
-          _obj({"object_type": _S, "template_name": _S, "note": _S}),
-          self._capture_template)
+        A("eb_capture_template", "画面", "抓取 EBPro 已改对的控件/驱动样本解析入库（不猜编码）",
+          _obj({"object_type": _S, "note": _S}, ["object_type"]),
+          lambda a: self._engine_call("eb_capture_template", a))
         A("eb_calibrate_geometry", "画面", "A/B/A 对照学习坐标换算；或规格与读回几何比对出修正清单",
           _obj({"spec_objects": {"type": "array"}, "readback_objects": {"type": "array"},
                 "tolerance": {"type": "number"}}), self._calibrate)
         # 界面兜底组（4）
-        _ui_schemas = {
-            "eb_ui_screenshot": _obj({}),
-            "eb_ui_click": _obj({"x": {"type": "integer"}, "y": {"type": "integer"}},
-                                ["x", "y"]),
-            "eb_ui_type": _obj({"text": _S}, ["text"]),
-            "eb_ui_hotkey": _obj({"keys": _S}, ["keys"]),
-        }
         for name, desc in (("eb_ui_screenshot", "界面截图兜底"),
                            ("eb_ui_click", "坐标点击兜底（点击后回截图）"),
                            ("eb_ui_type", "键盘输入兜底"),
                            ("eb_ui_hotkey", "快捷键兜底")):
-            A(name, "界面兜底", desc, _ui_schemas[name],
+            A(name, "界面兜底", desc, _obj({}),
               (lambda n: lambda a: self._engine_call(n, a))(name))
         # 检查组（3）
         A("eb_lint", "检查", "规格 lint：越界/重叠/地址非法/背景状态号误引",
@@ -191,32 +154,14 @@ class ToolRegistry:
 
     def _manage_window(self, a):
         action = a["action"]
-        if action not in ("create", "switch", "delete", "clear"):
-            raise ValidationError(
-                f"未知窗口操作 {action!r}（支持 create/switch/delete/clear）")
-        if action in ("switch", "delete", "clear") and a.get("window_id") is None:
-            raise ValidationError(f"{action} 窗口须指定 window_id")
         if action in ("delete", "clear") and not a.get("confirm"):
             raise ConfirmationRequired(
                 f"{action} 窗口是破坏性操作，须显式 confirm=true（门禁 8）；清窗默认保留背景图",
                 {"action": action, "window_id": a.get("window_id")})
-        if action == "clear":
-            # 上游引擎无 clear 动作：切窗后全选+删除（Win32 命令 26220/26223，未实机验证）
-            self.engine.call("eb_manage_window",
-                             {"action": "switch", "windowId": a["window_id"]})
-            self.engine.call("eb_ui_action",
-                             {"action": "win32_command", "commandId": 26220})
-            result = self.engine.call(
-                "eb_ui_action", {"action": "win32_command", "commandId": 26223})
-            return {"result": result, "evidence_level": "readback",
-                    "note": "清窗经全选+删除命令实现，未实机验证；背景图是否保留须读回确认"}
-        params = {"action": action}
-        if a.get("window_id") is not None:
-            params["windowId"] = a["window_id"]
-        result = self.engine.call("eb_manage_window", params)
+        result = self.engine.call("eb_manage_window", a)
         # 切窗回读窗口号核对，防粘错窗
         if action == "switch" and isinstance(result, dict):
-            current = result.get("current_window", result.get("activeWindowId"))
+            current = result.get("current_window")
             if current is not None and current != a.get("window_id"):
                 raise EBProError(
                     f"切窗核对失败：目标 W{a.get('window_id')}，实际当前 W{current}，停止后续粘贴")
@@ -224,7 +169,6 @@ class ToolRegistry:
 
     def _paste_objects(self, a):
         objects = a.get("objects")
-        plc_device = a.get("plc_device")
         if objects is None and a.get("spec"):
             spec = Spec(a["spec"]).to_dict()
             win = next((w for w in spec["windows"] if w["id"] == a["window_id"]), None)
@@ -235,66 +179,27 @@ class ToolRegistry:
             check_profile(profile, spec["hmi"].get("model"),
                           (spec.get("devices") or [{}])[0].get("name"),
                           sorted({o["type"] for o in objects}))
-            plc_device = plc_device or (spec.get("devices") or [{}])[0].get("name") \
-                or next(iter(profile.get("drivers", {})), None)
         if not objects:
             raise ValidationError("无可粘贴元件（传 objects 或 spec+window_id）")
-        # 粘前校验：几何锁死 + 引擎 v1.9 字段（多状态/读写分离/安全启用）
-        problems = [p for o in objects for p in validate_object(o)]
-        if problems:
-            raise ValidationError("元件校验失败，拒绝粘贴", {"problems": problems})
-        if plc_device is None:
-            profile = self._profile(a)
-            plc_device = next(iter(profile.get("drivers", {})), None)
-        # 上游引擎粘贴到当前活动窗：先切窗再粘（windowId 为引擎参数名）
-        self.engine.call("eb_manage_window",
-                         {"action": "switch", "windowId": a["window_id"]})
-        params = {"objects": objects,
-                  "clearCanvasFirst": bool(a.get("clear_canvas_first"))}
-        if plc_device:
-            params["plcDeviceName"] = plc_device
-        result = self.engine.call("eb_paste_objects", params)
+        # 粘前校验：几何锁死
+        for o in objects:
+            for k in ("x", "y", "w", "h"):
+                if not isinstance(o.get(k), (int, float)):
+                    raise ValidationError(f"元件几何 {k} 必须是绝对数值: {o}")
+        result = self.engine.call("eb_paste_objects",
+                                  {"window_id": a["window_id"], "objects": objects})
         out = {"result": result, "pasted": len(objects), "evidence_level": "readback"}
-        # 粘后读回比对（全属性解码）
+        # 粘后读回比对
         try:
-            readback = self.engine.call("eb_read_window",
-                                        {"windowId": a["window_id"]})
+            readback = self.engine.call("eb_read_window", {"window_id": a["window_id"]})
             rb_objects = readback.get("objects", []) if isinstance(readback, dict) else []
             out["geometry_check"] = compare_geometry(objects, rb_objects)
-            out["readback_objects"] = rb_objects
         except EBProError as e:
             out["geometry_check"] = {"ok": False, "note": f"读回失败: {e.message}"}
         return out
 
     def _read_window(self, a):
-        params = {}
-        if a.get("window_id") is not None:
-            params["windowId"] = a["window_id"]
-        return self._engine_call("eb_read_window", params)
-
-    def _compile(self, a):
-        params = {}
-        if a.get("save_first") is not None:
-            params["saveFirst"] = a["save_first"]
-        if a.get("close_dialog_after") is not None:
-            params["closeDialogAfter"] = a["close_dialog_after"]
-        if a.get("screenshot_path"):
-            params["screenshotPath"] = a["screenshot_path"]
-        return self._engine_call("eb_compile", params)
-
-    def _simulate(self, a):
-        params = {"mode": a.get("mode") or "start_and_capture"}
-        if a.get("screenshot_path"):
-            params["screenshotPath"] = a["screenshot_path"]
-        if a.get("close_after_capture") is not None:
-            params["closeAfterCapture"] = a["close_after_capture"]
-        return self._engine_call("eb_simulate", params)
-
-    def _capture_template(self, a):
-        name = a.get("template_name") or a.get("object_type")
-        if not name:
-            raise ValidationError("eb_capture_template 须提供 template_name（或 object_type）")
-        return self._engine_call("eb_capture_template", {"templateName": name})
+        return self._engine_call("eb_read_window", a)
 
     def _backup(self, a):
         src = Path(a["path"])
@@ -303,12 +208,7 @@ class ToolRegistry:
         import time
         dst_dir = Path(a.get("backup_dir") or src.parent)
         dst_dir.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime('%Y%m%d%H%M%S')
-        dst = dst_dir / f"{src.stem}.bak-{stamp}{src.suffix}"
-        n = 1
-        while dst.exists():  # 同秒重复备份不覆盖上一份
-            n += 1
-            dst = dst_dir / f"{src.stem}.bak-{stamp}-{n}{src.suffix}"
+        dst = dst_dir / f"{src.stem}.bak-{time.strftime('%Y%m%d%H%M%S')}{src.suffix}"
         shutil.copy2(src, dst)
         from ..offline import sha256_file
         return {"backup": str(dst), "sha256": sha256_file(dst), "size": dst.stat().st_size}
@@ -409,10 +309,8 @@ class ToolRegistry:
                        + ("" if platform.system() == "Windows" else "（在线操作需 Windows+EBPro，离线工具可用）")},
             {"name": "profiles", "ok": bool(profiles),
              "detail": f"已载入档案: {[p['name'] for p in profiles]}"},
-            {"name": "engine_source", "ok": _engine_source_ok(),
-             "detail": _engine_source_detail()},
             {"name": "engine", "ok": self.engine.available(),
-             "detail": f"C# 引擎: {getattr(self.engine, 'engine_path', None) or '未找到 engine/WeintekMcp.exe（在线工具不可用，离线工具不受影响；获取/构建见 engine/README.md）'}"},
+             "detail": f"C# 引擎: {getattr(self.engine, 'engine_path', None) or '未找到 engine/WeintekMcp.exe（在线工具不可用，离线工具不受影响）'}"},
         ]
         return {"ok": all(c["ok"] for c in checks if c["name"] != "engine"),
                 "version": __version__, "checks": checks,
@@ -426,11 +324,6 @@ class ToolRegistry:
             "profiles": [{k: p.get(k) for k in
                           ("name", "ebpro_version", "hmi_models", "drivers",
                            "object_types", "evidence")} for p in list_profiles()],
-            "engine": {"upstream": "hanlele888/weintek-mcp v1.9.0 (MIT, vendored)",
-                       "source": "engine/src/WeintekMcp", "templates": "engine/templates",
-                       "profile": "engine/PROFILE-497S.md",
-                       "verified_on_profile": False,
-                       "note": "497s+MT8106iP+LS 组合未实机验证（构建/粘贴/编译/模拟待 Windows）"},
             "unsupported": ["cMT 系列（格式不同，抓包验证前不支持）",
                             "未抓包验证的驱动/控件（profile 限定拒绝）",
                             "自动下载到屏（工程师手动）"],
@@ -438,23 +331,6 @@ class ToolRegistry:
             "evidence_levels": ["readback 读回", "compile 官方编译",
                                 "simulate 离线模拟", "field 实机"],
         }
-
-
-def _engine_dir():
-    return Path(__file__).resolve().parent.parent.parent / "engine"
-
-
-def _engine_source_ok():
-    d = _engine_dir()
-    return (d / "src" / "WeintekMcp" / "WeintekMcp.csproj").exists() and \
-        len(list((d / "templates").glob("*.bin"))) >= 13
-
-
-def _engine_source_detail():
-    d = _engine_dir()
-    n = len(list((d / "templates").glob("*.bin"))) if (d / "templates").exists() else 0
-    return (f"引擎源码 engine/src（上游 v1.9.0 vendored）+ 母版 {n} 个；"
-            "Windows 构建见 engine/README.md，未构建时在线工具不可用")
 
 
 def build_registry(config=None, engine=None):

@@ -125,8 +125,6 @@ def apply_plan(plan, spec, overwrite=False):
 
 def create_workspace(base_dir, name):
     """隔离工作区：编辑在副本上进行（门禁 4）。"""
-    if not name or Path(name).name != name or name in (".", ".."):
-        raise ValidationError(f"工作区名不能含路径分隔符: {name!r}")
     ws = Path(base_dir) / name
     ws.mkdir(parents=True, exist_ok=True)
     for sub in ("project", "spec", "iotable", "reports", "screenshots"):
@@ -141,9 +139,6 @@ def deliver_package(output_dir, files, evidence_level="readback", report=None):
         raise ValidationError(f"证据等级必须是 {EVIDENCE_LEVELS} 之一")
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    names = [Path(f).name for f in files]
-    if len(set(names)) != len(names):
-        raise ValidationError(f"交付文件重名（同名文件会互相覆盖）: {names}")
     manifest = []
     for f in files:
         src = Path(f)

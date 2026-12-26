@@ -32,35 +32,13 @@ class EngineClient:
             raise EngineUnavailable(
                 "C# 引擎不可用：在线操作（粘贴/切窗/编译/模拟/截图）需要引擎",
                 {"engine_path": self.engine_path,
-                 "hint": "把 WeintekMcp.exe 放到 engine/ 目录，或在配置里指定 engine_path（获取/构建见 engine/README.md）；"
+                 "hint": "把 WeintekMcp.exe 放到 engine/ 目录，或在配置里指定 engine_path；"
                          "离线工具（点表/规格/预览/lint/生成）不受影响"})
         self._proc = subprocess.Popen(
             [str(self.engine_path)], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", bufsize=1)
-        self._stderr_tail = []
-        threading.Thread(target=self._drain_stderr, args=(self._proc,),
-                         daemon=True).start()
         return self._proc
-
-    def _drain_stderr(self, proc):
-        # stderr 必须持续排空，否则引擎日志写满管道会死锁；只留尾部供诊断
-        try:
-            for line in proc.stderr:
-                self._stderr_tail.append(line.rstrip())
-                del self._stderr_tail[:-50]
-        except Exception:
-            pass
-
-    def _kill_proc(self):
-        proc, self._proc = self._proc, None
-        self._initialized = False
-        if proc is not None and proc.poll() is None:
-            try:
-                proc.kill()
-                proc.wait(timeout=5)
-            except Exception:
-                pass
 
     # 本项目工具名 -> 引擎工具名（界面兜底四件套在引擎里是 eb_ui_action）
     _TOOL_MAP = {
@@ -79,25 +57,20 @@ class EngineClient:
             proc.stdin.write(json.dumps(req, ensure_ascii=False) + "\n")
             proc.stdin.flush()
         except (BrokenPipeError, OSError) as e:
-            self._kill_proc()
-            raise EngineUnavailable(f"引擎进程写入失败（已重启）: {e}")
-        # 跳过引擎主动发的通知（无 id）与不匹配的响应，直到拿到本请求 id
-        deadline_line = None
-        while True:
-            line = self._readline(proc, timeout)
-            if line is None:
-                self._kill_proc()
-                raise EngineUnavailable(
-                    f"引擎响应超时（{timeout}s），进程已终止待重启",
-                    {"method": method,
-                     "stderr_tail": getattr(self, "_stderr_tail", [])[-5:]})
-            try:
-                resp = json.loads(line)
-            except ValueError:
-                raise EngineUnavailable(f"引擎响应不是 JSON: {line[:200]!r}")
-            if isinstance(resp, dict) and resp.get("id") == self._seq:
-                break
-            deadline_line = line  # 通知/杂讯，继续等本请求响应
+            self._proc = None
+            self._initialized = False
+            self._initialized = False
+            raise EngineUnavailable(f"引擎进程写入失败（已标记重启）: {e}")
+        line = self._readline(proc, timeout)
+        if line is None:
+            self._proc = None
+            self._initialized = False
+            raise EngineUnavailable(
+                f"引擎响应超时（{timeout}s），进程已标记重启", {"method": method})
+        try:
+            resp = json.loads(line)
+        except ValueError:
+            raise EngineUnavailable(f"引擎响应不是 JSON: {line[:200]!r}")
         if resp.get("error"):
             err = resp["error"]
             raise EngineUnavailable(
@@ -116,12 +89,6 @@ class EngineClient:
                            "capabilities": {},
                            "clientInfo": {"name": "EBPro-Muse", "version": "0.1.0"}},
                           timeout)
-                try:
-                    proc.stdin.write(json.dumps(
-                        {"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
-                    proc.stdin.flush()
-                except (BrokenPipeError, OSError):
-                    pass
                 self._initialized = True
             tool, extra = self._TOOL_MAP.get(method, (method, {}))
             arguments = {**extra, **(params or {})}
@@ -162,9 +129,6 @@ class EngineClient:
         if self._proc is not None:
             try:
                 self._proc.terminate()
-                self._proc.wait(timeout=5)
-            except Exception:
-                self._kill_proc()
-                return
+            except OSError:
+                pass
             self._proc = None
-            self._initialized = False

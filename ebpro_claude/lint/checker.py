@@ -3,8 +3,7 @@ import re
 
 from ..iotable.importer import lookup_tag
 
-# LS 位地址字.位十六进制位号（P0000.A / M0001.F）与普通字地址均合法
-_ADDR_OK = re.compile(r"^[A-Za-z]{1,4}\d{1,6}(\.[0-9A-Fa-f]{1,2})?$|^\d{5,6}$")
+_ADDR_OK = re.compile(r"^[A-Za-z]{1,4}\d{1,6}(\.\d{1,2})?$|^\d{5,6}$")
 
 
 def _issue(level, window, message, obj=None):
